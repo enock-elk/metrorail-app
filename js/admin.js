@@ -2628,8 +2628,18 @@ const Admin = {
         }
         const body = child.querySelector('[id$="-body"]');
         if (body) body.classList.add('hidden');
-        child.querySelector('#alert-speech')?.classList.add('hidden');
+        const speechPane = child.querySelector('#alert-speech');
+        if (speechPane) {
+            speechPane.classList.add('hidden');
+            speechPane.style.display = '';
+        }
         child.querySelector('#alert-hub')?.classList.add('hidden');
+        if (child.id === 'alert-panel') {
+            child.style.height = '';
+            child.style.overflow = '';
+            child.style.display = '';
+            child.style.flexDirection = '';
+        }
         const header = child.querySelector('[id$="-header-btn"]');
         if (header) header.style.removeProperty('display');
     },
@@ -4438,12 +4448,20 @@ const Admin = {
     // --- 0.2 TELEMETRY REFRESH ENGINE & EXPORT ---
     _align: () => (typeof window !== 'undefined' && window.ntAdChartAlign) || null,
 
+    _primeUsdZar: () => {
+        Admin._usdZarRate().then((fx) => {
+            Admin._fx = fx;
+            Admin._paintAdMoney();
+        }).catch(() => {});
+    },
+
     _usdZarRate: async () => {
         const key = 'ntUsdZarV1';
         try {
             const cached = JSON.parse(sessionStorage.getItem(key) || 'null');
             if (cached && Number(cached.rate) > 0 && Date.now() - Number(cached.at) < 12 * 60 * 60 * 1000) return cached;
         } catch { /* fetch a fresh rate */ }
+        if (Admin._usdZarFlight) return Admin._usdZarFlight;
         const sources = [
             async () => {
                 const res = await fetch('https://api.frankfurter.dev/v1/latest?from=USD&to=ZAR');
@@ -4460,16 +4478,23 @@ const Admin = {
                 return { rate, date: String(data.time_last_update_utc || '').slice(0, 16), source: 'open.er-api' };
             },
         ];
-        let lastErr = null;
-        for (const load of sources) {
-            try {
-                const got = await load();
-                const row = { ...got, at: Date.now() };
-                try { sessionStorage.setItem(key, JSON.stringify(row)); } catch { /* private mode */ }
-                return row;
-            } catch (e) { lastErr = e; }
+        Admin._usdZarFlight = (async () => {
+            let lastErr = null;
+            for (const load of sources) {
+                try {
+                    const got = await load();
+                    const row = { ...got, at: Date.now() };
+                    try { sessionStorage.setItem(key, JSON.stringify(row)); } catch { /* private mode */ }
+                    return row;
+                } catch (e) { lastErr = e; }
+            }
+            throw lastErr || new Error('rate');
+        })();
+        try {
+            return await Admin._usdZarFlight;
+        } finally {
+            Admin._usdZarFlight = null;
         }
-        throw lastErr || new Error('rate');
     },
 
     _formatZar: (usd, rate) => {
@@ -4496,8 +4521,9 @@ const Admin = {
         }
         if (fxEl) {
             const showing = (Admin._revenueInZar || Admin._dealInZar) && rate > 0;
+            const fxWhen = Admin._prettyIsoDay(Admin._fx.date) || Admin._fx.date || '';
             fxEl.textContent = showing
-                ? `R${rate.toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} per US dollar${Admin._fx.date ? ` · ${Admin._fx.date}` : ''}`
+                ? `R${rate.toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} per US dollar${fxWhen ? ` · ${fxWhen}` : ''}`
                 : '';
         }
     },
@@ -4514,6 +4540,82 @@ const Admin = {
             Admin._paintAdMoney();
         } catch {
             if (typeof showToast === 'function') showToast('Could not load the exchange rate.', 'error');
+        }
+    },
+
+    _paintAdPeriodTile: () => {
+        const el = document.getElementById('ad-revenue-period');
+        if (!el) return;
+        const data = Admin._adRevenue || {};
+        const days = Admin._inclusiveIsoDays(data.start, data.end);
+        const hits = Number(data.hits) || 0;
+        el.textContent = days > 0 ? Admin.formatNumber(Math.round(hits / days)) : '--';
+    },
+
+    openAdPeriodStats: async () => {
+        const data = Admin._adRevenue || {};
+        const days = Admin._inclusiveIsoDays(data.start, data.end);
+        if (!days || !Number.isFinite(Number(data.hits))) {
+            if (typeof showToast === 'function') showToast('Search a period first.', 'info');
+            return;
+        }
+        let modal = document.getElementById('ad-period-modal');
+        if (!modal) {
+            modal = document.createElement('div');
+            modal.id = 'ad-period-modal';
+            modal.className = 'fixed inset-0 bg-black/80 z-[160] hidden flex items-end sm:items-center justify-center p-4 backdrop-blur-sm';
+            modal.innerHTML = `
+                <div class="bg-white dark:bg-gray-800 rounded-3xl shadow-2xl w-full max-w-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
+                    <div class="px-5 pt-5 pb-3 flex items-start justify-between gap-3">
+                        <div class="min-w-0">
+                            <h3 class="text-lg font-black text-gray-900 dark:text-white">This period</h3>
+                            <p id="ad-period-range" class="mt-1 text-sm font-semibold text-gray-500 dark:text-gray-300"></p>
+                        </div>
+                        <button type="button" id="ad-period-close" class="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500 focus:outline-none" aria-label="Close">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                        </button>
+                    </div>
+                    <div id="ad-period-body" class="px-5 pb-5 space-y-2"></div>
+                </div>`;
+            document.body.appendChild(modal);
+            document.getElementById('ad-period-close').onclick = () => {
+                if (typeof closeSmoothModal === 'function') closeSmoothModal('ad-period-modal');
+                else modal.classList.add('hidden');
+            };
+            modal.addEventListener('click', (event) => {
+                if (event.target !== modal) return;
+                if (typeof closeSmoothModal === 'function') closeSmoothModal('ad-period-modal');
+                else modal.classList.add('hidden');
+            });
+        }
+        if (typeof openSmoothModal === 'function') openSmoothModal('ad-period-modal');
+        else modal.classList.remove('hidden');
+        const rangeEl = document.getElementById('ad-period-range');
+        const body = document.getElementById('ad-period-body');
+        if (rangeEl) rangeEl.textContent = Admin._prettyIsoSpan(data.start, data.end);
+        const hits = Number(data.hits) || 0;
+        const revenue = Number(data.revenue) || 0;
+        const perHits = hits / days;
+        const perUsd = revenue / days;
+        let perZar = '';
+        try {
+            const fx = Admin._fx?.rate ? Admin._fx : await Admin._usdZarRate();
+            Admin._fx = fx;
+            if (fx?.rate) perZar = Admin._formatZar(perUsd, fx.rate);
+        } catch { /* dollars still show */ }
+        const usd = perUsd.toLocaleString('en-US', { style: 'currency', currency: data.coin || 'USD' });
+        const card = (label, value, note) => `
+            <div class="rounded-2xl bg-gray-50 dark:bg-gray-900/70 border border-gray-200 dark:border-gray-700 px-4 py-3">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-gray-500">${label}</p>
+                <p class="mt-1 text-2xl font-black text-gray-900 dark:text-white tabular-nums">${value}</p>
+                <p class="text-[12px] text-gray-500 dark:text-gray-400">${note}</p>
+            </div>`;
+        if (body) {
+            body.innerHTML = `
+                ${card('Impressions', Admin.formatNumber(Math.round(perHits)), 'Average viewable impressions each day')}
+                ${card('Dollars', usd, 'Average revenue each day')}
+                ${card('Rands', perZar || '--', perZar ? 'Average revenue each day, at the latest rate' : 'The exchange rate is still loading')}
+                <p class="text-[11px] text-gray-400 px-1">${days} day${days === 1 ? '' : 's'} in this search</p>`;
         }
     },
 
@@ -4591,16 +4693,57 @@ const Admin = {
         Admin.refreshTelemetry();
     },
 
+    _adMonths: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+
+    /** 2026-04-30 becomes 30 Apr 2026. A month key stays Apr 26. */
+    _adAxisLabel: (day) => {
+        const text = String(day || '');
+        const months = Admin._adMonths;
+        if (/^\d{4}-\d{2}-\d{2}/.test(text)) {
+            const name = months[Number(text.slice(5, 7)) - 1] || '';
+            return `${Number(text.slice(8, 10))} ${name}`;
+        }
+        if (/^\d{4}-\d{2}$/.test(text)) {
+            const name = months[Number(text.slice(5, 7)) - 1] || text;
+            return `${name} ${text.slice(2, 4)}`;
+        }
+        return text;
+    },
+
+    _prettyIsoDay: (iso) => {
+        const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+        if (!match) return '';
+        const name = Admin._adMonths[Number(match[2]) - 1] || '';
+        return `${Number(match[3])} ${name} ${match[1]}`;
+    },
+
+    _prettyIsoSpan: (start, end) => {
+        const a = Admin._prettyIsoDay(start);
+        const b = Admin._prettyIsoDay(end);
+        if (a && b && a !== b) return `${a} - ${b}`;
+        return a || b || '';
+    },
+
+    _inclusiveIsoDays: (start, end) => {
+        const a = Date.parse(`${String(start || '').slice(0, 10)}T00:00:00Z`);
+        const b = Date.parse(`${String(end || '').slice(0, 10)}T00:00:00Z`);
+        if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+        const span = Math.abs(b - a);
+        return Math.round(span / 86400000) + 1;
+    },
+
+    _adTitleParts: () => {
+        const bucket = Admin._adBucket === 'WAU' || Admin._adBucket === 'MAU' ? Admin._adBucket : 'DAU';
+        const word = bucket === 'WAU' ? 'Weekly' : (bucket === 'MAU' ? 'Monthly' : 'Daily');
+        const chart = Admin._adChart || {};
+        return {
+            heading: `Viewable ${word} Impressions`,
+            range: Admin._prettyIsoSpan(chart.start, chart.end),
+        };
+    },
+
     _paintAdChart: (series, labels, mini) => {
-        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        const short = (labels || []).map((day) => {
-            const text = String(day || '');
-            if (/^\d{4}-\d{2}$/.test(text)) {
-                const name = months[Number(text.slice(5, 7)) - 1] || text;
-                return `${name} ${text.slice(2, 4)}`;
-            }
-            return `${text.slice(8, 10)}/${text.slice(5, 7)}`;
-        });
+        const short = (labels || []).map((day) => Admin._adAxisLabel(day));
         const todayIdx = series.length ? series.length - 1 : -1;
         return series.length
             ? Admin._buildLineGraphSVG(series, short, 'Viewable impressions', todayIdx, mini, null, {
@@ -4646,10 +4789,11 @@ const Admin = {
             btn.setAttribute('aria-pressed', on ? 'true' : 'false');
         });
         const slot = document.getElementById('ad-impressions-svg');
-        const title = document.getElementById('ad-impressions-title');
-        const word = bucket === 'WAU' ? 'weekly' : (bucket === 'MAU' ? 'monthly' : 'daily');
-        const range = String(chart?.title || '').replace(/^Viewable impressions\s*/i, '').trim();
-        if (title) title.textContent = range ? `Viewable impressions, ${word} ${range}` : `Viewable impressions, ${word}`;
+        const parts = Admin._adTitleParts();
+        const heading = document.getElementById('ad-impressions-heading');
+        const rangeEl = document.getElementById('ad-impressions-range');
+        if (heading) heading.textContent = parts.heading;
+        if (rangeEl) rangeEl.textContent = parts.range;
         if (!slot) return;
         const clustered = Admin._clusterAdDays(chart?.labels, chart?.series, bucket);
         slot.innerHTML = clustered.series.length
@@ -4798,8 +4942,7 @@ const Admin = {
             Admin._adRevenue = data;
             set('ad-revenue-hits', Admin.formatNumber(data.hits || 0));
             Admin._paintAdMoney();
-            const first = String(data.firstHit || '');
-            set('ad-revenue-first', first ? `${first.slice(8, 10)}/${first.slice(5, 7)}/${first.slice(0, 4)}` : '--');
+            Admin._paintAdPeriodTile();
             const sync = document.getElementById('ad-revenue-sync');
             if (sync) {
                 const synced = data.lastSyncedAt ? new Date(data.lastSyncedAt) : null;
@@ -4825,7 +4968,8 @@ const Admin = {
             Admin._adChart = {
                 series,
                 labels,
-                title: startLabel && endLabel ? `Viewable impressions (${startLabel} - ${endLabel})` : 'Viewable impressions',
+                start: startLabel,
+                end: endLabel,
             };
             const chart = document.getElementById('ad-revenue-chart');
             if (chart) chart.innerHTML = Admin._paintAdChart(series, labels, true);
@@ -4964,9 +5108,9 @@ const Admin = {
                             <span class="block text-[10px] text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider mb-1">Deal</span>
                             <span id="ad-revenue-deal" class="text-lg font-black text-gray-800 dark:text-gray-200">$4 CPM</span>
                         </div>
-                        <div class="bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 text-center">
-                            <span class="block text-[10px] text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider mb-1">First hit</span>
-                            <span id="ad-revenue-first" class="text-lg font-black text-gray-800 dark:text-gray-200">--</span>
+                        <div id="ad-revenue-period-tile" role="button" tabindex="0" class="bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 text-center cursor-pointer hover:border-blue-400" title="Averages for this search">
+                            <span class="block text-[10px] text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider mb-1">Per day</span>
+                            <span id="ad-revenue-period" class="text-lg font-black text-gray-800 dark:text-gray-200">--</span>
                         </div>
                     </div>
                     <p id="ad-revenue-fx" class="text-[10px] font-semibold text-gray-400 px-1"></p>
@@ -5066,6 +5210,14 @@ const Admin = {
                 };
                 bindMoney('ad-revenue-value-tile', 'revenue');
                 bindMoney('ad-revenue-deal-tile', 'deal');
+                const periodTile = document.getElementById('ad-revenue-period-tile');
+                periodTile?.addEventListener('click', () => Admin.openAdPeriodStats());
+                periodTile?.addEventListener('keydown', (event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        Admin.openAdPeriodStats();
+                    }
+                });
                 document.getElementById('ad-revenue-expand')?.addEventListener('click', () => Admin.openAdImpressions());
                 document.getElementById('ad-revenue-landscape')?.addEventListener('click', () => Admin.openGraphLandscape('ads'));
                 document.getElementById('ad-revenue-export')?.addEventListener('click', () => Admin.offerChartExport('ads'));
@@ -5089,7 +5241,7 @@ const Admin = {
                             <div id="analytics-chart-svg-container" class="w-full flex-1 min-h-0 mb-2 landscape:mb-0"></div>
                             <div class="text-center shrink-0 pb-2 landscape:pb-0">
                                 <h3 class="text-base sm:text-xl font-black text-gray-900 dark:text-white tracking-tight leading-none" id="analytics-trend-title">Loading...</h3>
-                                <p class="text-[10px] text-gray-500 uppercase tracking-widest font-bold mt-1">Live Analytics Engine</p>
+                                <p id="analytics-trend-range" class="text-sm font-semibold text-gray-600 dark:text-gray-300 mt-1"></p>
                             </div>
                         </div>
                         <div class="nt-chart-toolbar" role="toolbar" aria-label="Graph">
@@ -5153,7 +5305,10 @@ const Admin = {
                         <div class="h-full min-h-0 flex flex-col overflow-hidden bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl">
                             <div class="flex-grow p-2 sm:p-4 flex flex-col min-h-0">
                                 <div id="ad-impressions-svg" class="w-full flex-1 min-h-0"></div>
-                                <h3 id="ad-impressions-title" class="text-base font-black text-gray-900 dark:text-white text-center shrink-0">Viewable impressions</h3>
+                                <h3 id="ad-impressions-title" class="text-base font-black text-gray-900 dark:text-white text-center shrink-0 leading-tight">
+                                    <span id="ad-impressions-heading" class="block">Viewable Daily Impressions</span>
+                                    <span id="ad-impressions-range" class="block mt-1 text-sm font-semibold text-gray-600 dark:text-gray-300"></span>
+                                </h3>
                             </div>
                             <div class="nt-chart-toolbar" role="toolbar" aria-label="Ad impressions">
                                 <div class="nt-chart-toolbar-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
@@ -5976,31 +6131,38 @@ const Admin = {
 
                 const titleStart = formatDateLabel(firstValidRaw);
                 const titleEnd = formatDateLabel(lastValidRaw);
-                const rangeStr = (titleStart && titleEnd && titleStart !== titleEnd) ? ` (${titleStart} - ${titleEnd})` : (titleStart ? ` (${titleStart})` : '');
+                const rangeLine = (titleStart && titleEnd && titleStart !== titleEnd) ? `${titleStart} - ${titleEnd}` : (titleStart || '');
 
+                let heading = '';
                 if (Admin.telemetryRange === 'INTRADAY') {
-                    if (Admin.telemetryWeeksAgo === 0) {
-                        titleStr = "Intraday activity / 30 min (Today)";
-                    } else if (Admin.telemetryWeeksAgo === 1) {
-                        titleStr = "Intraday activity / 30 min (Yesterday)";
-                    } else {
+                    heading = 'Intraday activity / 30 min';
+                    if (Admin.telemetryWeeksAgo === 0) titleStr = 'Today';
+                    else if (Admin.telemetryWeeksAgo === 1) titleStr = 'Yesterday';
+                    else {
                         const d = new Date();
                         d.setDate(d.getDate() - Admin.telemetryWeeksAgo);
                         const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec"];
-                        titleStr = `Intraday activity / 30 min (${d.getDate()} ${monthNames[d.getMonth()]})`;
+                        titleStr = `${d.getDate()} ${monthNames[d.getMonth()]}`;
                     }
                 } else if (Admin.telemetryRange === 'DAU' || !Admin.telemetryRange) {
-                    titleStr = `Daily Active Users${rangeStr}`;
+                    heading = 'Daily Active Users';
+                    titleStr = rangeLine;
                 } else if (Admin.telemetryRange === 'WAU') {
-                    titleStr = `Weekly Active Users${rangeStr}`;
+                    heading = 'Weekly Active Users';
+                    titleStr = rangeLine;
                 } else if (Admin.telemetryRange === 'MAU') {
-                    titleStr = `Monthly Active Users${rangeStr}`;
+                    heading = 'Monthly Active Users';
+                    titleStr = rangeLine;
                 } else {
-                    titleStr = `All-Time Active Users${rangeStr || ' (from Jan 2026)'}`;
+                    heading = 'All-Time Active Users';
+                    titleStr = rangeLine || 'from Jan 2026';
                 }
                 
                 const drillTitleEl = document.getElementById('analytics-trend-title');
-                if (drillTitleEl) drillTitleEl.textContent = titleStr;
+                const drillRangeEl = document.getElementById('analytics-trend-range');
+                if (drillTitleEl) drillTitleEl.textContent = heading;
+                if (drillRangeEl) drillRangeEl.textContent = titleStr;
+                titleStr = titleStr ? `${heading}\n${titleStr}` : heading;
                 
                 const nextBtn = document.getElementById('analytics-trend-next');
                 const inlineNextBtn = document.getElementById('trend-next-btn');
@@ -6441,9 +6603,12 @@ const Admin = {
     _wideChartSvg: (which) => {
         if (which === 'ads') {
             const chart = Admin._adChart;
-            if (!chart?.series?.length) return '';
-            const short = (chart.labels || []).map((day) => `${String(day).slice(8, 10)}/${String(day).slice(5, 7)}`);
-            return Admin._buildLineGraphSVG(chart.series, short, 'Viewable impressions', chart.series.length - 1, false, null, {
+            const bucket = Admin._adBucket === 'WAU' || Admin._adBucket === 'MAU' ? Admin._adBucket : 'DAU';
+            const clustered = Admin._clusterAdDays(chart?.labels, chart?.series, bucket);
+            if (!clustered.series?.length) return '';
+            const short = clustered.labels.map((day) => Admin._adAxisLabel(day));
+            const parts = Admin._adTitleParts();
+            return Admin._buildLineGraphSVG(clustered.series, short, parts.heading, clustered.series.length - 1, false, null, {
                 metricWord: 'Viewable impressions',
                 gradTag: 'adsWide',
                 wide: true,
@@ -6539,10 +6704,11 @@ const Admin = {
             return;
         }
         const chart = ads ? Admin._adChart : Admin._lastChart;
+        const adParts = Admin._adTitleParts();
         Admin.exportTrendGraph({
             wideSource: ads ? 'ads' : 'users',
-            title: chart?.title || (ads ? 'Viewable impressions' : 'Telemetry'),
-            detail: ads ? 'Viewable impressions' : 'Activity on this graph',
+            title: ads ? adParts.heading : (chart?.title || 'Telemetry'),
+            detail: ads ? (adParts.range || 'Viewable impressions') : 'Activity on this graph',
         });
     },
 
@@ -6577,11 +6743,15 @@ const Admin = {
             document.getElementById('telemetry-landscape-export').onclick = () => Admin.offerChartExport(stage.dataset.which || 'users');
         }
         stage.dataset.which = which === 'ads' ? 'ads' : 'users';
+        const adParts = Admin._adTitleParts();
         const title = which === 'ads'
-            ? (Admin._adChart?.title || 'Viewable impressions')
+            ? (adParts.range ? `${adParts.heading}\n${adParts.range}` : adParts.heading)
             : (Admin._lastChart?.title || 'Telemetry');
         const titleEl = document.getElementById('telemetry-landscape-title');
-        if (titleEl) titleEl.textContent = title;
+        if (titleEl) {
+            titleEl.style.whiteSpace = 'pre-line';
+            titleEl.textContent = title;
+        }
         const slot = document.getElementById('telemetry-landscape-svg');
         if (slot) slot.innerHTML = svg;
         stage.classList.remove('hidden');
@@ -8481,6 +8651,7 @@ const Admin = {
         const targetPanel = document.getElementById(domId);
         const container = document.getElementById('admin-modules-container');
         if (!targetPanel || !container) return false;
+        if (domId === 'telemetry-panel') Admin._primeUsdZar();
         const quiet = !!opts.quiet;
 
         Admin.isGridMode = false;
@@ -8616,10 +8787,27 @@ const Admin = {
         const speech = document.getElementById('alert-speech');
         if (hub) hub.classList.toggle('hidden', mode !== 'hub');
         if (body) body.classList.toggle('hidden', mode !== 'inapp');
-        if (speech) speech.classList.toggle('hidden', mode !== 'speech');
+        if (speech) {
+            speech.classList.toggle('hidden', mode !== 'speech');
+            speech.style.display = mode === 'speech' ? 'flex' : '';
+        }
+        const panel = document.getElementById('alert-panel');
+        if (panel) {
+            if (mode === 'speech') {
+                panel.style.height = 'calc(100dvh - 5.5rem)';
+                panel.style.overflow = 'hidden';
+                panel.style.display = 'flex';
+                panel.style.flexDirection = 'column';
+            } else {
+                panel.style.height = '';
+                panel.style.overflow = '';
+                panel.style.display = '';
+                panel.style.flexDirection = '';
+            }
+        }
         const title = mode === 'inapp' ? 'In-app alerts' : (mode === 'speech' ? 'Read aloud' : 'Service Alerts');
         Admin.paintDrillTitle(title);
-        if (mode === 'speech') document.getElementById('alert-speech-text')?.focus();
+        if (mode === 'speech') Admin.showSpeechTab(Admin._speechTab || 'current');
         if (mode === 'inapp' && typeof window.injectRichTextStyles === 'function') {
             window.injectRichTextStyles();
         }
@@ -8649,6 +8837,62 @@ const Admin = {
             );
         } catch (_) { /* ignore */ }
         Admin.showDrilledPanel('alert-panel--speech');
+    },
+
+    _speechEsc: (value) => String(value || '').replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[ch])),
+
+    showSpeechTab: (tab) => {
+        const next = tab === 'archive' ? 'archive' : 'current';
+        Admin._speechTab = next;
+        const currentPane = document.getElementById('alert-speech-current');
+        const archivePane = document.getElementById('alert-speech-archive');
+        if (currentPane) currentPane.style.display = next === 'current' ? 'flex' : 'none';
+        if (archivePane) archivePane.style.display = next === 'archive' ? 'block' : 'none';
+        const on = 'flex-1 py-3 text-sm font-bold border-b-2 border-gray-900 text-gray-900 dark:border-white dark:text-white focus:outline-none';
+        const off = 'flex-1 py-3 text-sm font-bold border-b-2 border-transparent text-gray-400 focus:outline-none';
+        const currentBtn = document.getElementById('alert-speech-tab-current');
+        const archiveBtn = document.getElementById('alert-speech-tab-archive');
+        if (currentBtn) {
+            currentBtn.className = next === 'current' ? on : off;
+            currentBtn.setAttribute('aria-selected', next === 'current' ? 'true' : 'false');
+        }
+        if (archiveBtn) {
+            archiveBtn.className = next === 'archive' ? on : off;
+            archiveBtn.setAttribute('aria-selected', next === 'archive' ? 'true' : 'false');
+        }
+        if (next === 'archive') Admin.loadSpeechArchive();
+    },
+
+    loadSpeechArchive: async () => {
+        const list = document.getElementById('alert-speech-archive');
+        if (!list) return;
+        list.innerHTML = '<p class="px-5 py-6 text-sm text-gray-500">Loading archive...</p>';
+        const result = typeof window.ntListReadAloudArchive === 'function'
+            ? await window.ntListReadAloudArchive()
+            : { ok: false, message: 'Archive is not ready.' };
+        if (Admin._speechTab !== 'archive') return;
+        if (!result?.ok) {
+            list.innerHTML = `<p class="px-5 py-6 text-sm text-gray-500">${Admin._speechEsc(result?.message || 'Could not open the archive.')}</p>`;
+            return;
+        }
+        const items = Array.isArray(result.items) ? result.items : [];
+        if (!items.length) {
+            list.innerHTML = '<p class="px-5 py-6 text-sm text-gray-500">Nothing saved yet. Play a reading and it is kept here.</p>';
+            return;
+        }
+        list.innerHTML = items.map((row) => {
+            const id = String(row.id || '');
+            const when = row.created && typeof Admin.formatDate === 'function' ? Admin.formatDate(row.created) : '';
+            return `<div class="flex items-stretch border-b border-gray-100 dark:border-gray-800" role="listitem">
+                <button type="button" class="min-w-0 flex-1 px-5 py-3 text-left focus:outline-none" data-speech-open="${Admin._speechEsc(id)}">
+                    <span class="block truncate text-sm font-semibold text-gray-900 dark:text-white">${Admin._speechEsc(row.title || 'Reading')}</span>
+                    <span class="mt-0.5 block text-xs text-gray-500">${Admin._speechEsc(when)}</span>
+                </button>
+                <button type="button" class="px-4 text-xs font-bold text-gray-400 focus:outline-none" data-speech-remove="${Admin._speechEsc(id)}" aria-label="Remove this reading">Remove</button>
+            </div>`;
+        }).join('');
     },
 
     /** Back/←: previous drilled panel when there is one, otherwise the Dev Mode grid. */
@@ -21756,19 +22000,34 @@ const Admin = {
                     </span>
                 </button>
             </div>
-            <div id="alert-speech" class="hidden mt-3 space-y-3">
-                <label class="block text-[10px] font-bold text-gray-500 dark:text-gray-400 uppercase" for="alert-speech-text">Paste any text</label>
-                <textarea id="alert-speech-text" rows="10" class="w-full p-3 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm text-gray-900 dark:text-white outline-none" placeholder="Paste the notice, the briefing, or any other words to read."></textarea>
-                <div class="flex gap-2">
-                    <button type="button" id="alert-speech-play" data-speech="toggle" class="inline-flex flex-1 min-h-[44px] items-center justify-center gap-2 rounded-xl bg-violet-600 text-white text-[12px] font-black uppercase tracking-wider focus:outline-none" aria-label="Play">
-                        <svg data-speech-icon class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
-                        <span data-speech-label>Play</span>
-                    </button>
-                    <button type="button" id="alert-speech-stop" class="inline-flex min-h-[44px] w-14 items-center justify-center rounded-xl border border-gray-300 bg-white text-gray-800 focus:outline-none dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" aria-label="Stop">
-                        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
-                    </button>
+            <div id="alert-speech" class="hidden min-h-0 flex-1 flex-col overflow-hidden">
+                <div class="flex shrink-0 border-b border-gray-200 dark:border-gray-700" role="tablist" aria-label="Read aloud">
+                    <button type="button" id="alert-speech-tab-current" class="flex-1 py-3 text-sm font-bold border-b-2 border-gray-900 text-gray-900 dark:border-white dark:text-white focus:outline-none" role="tab" aria-selected="true">Current</button>
+                    <button type="button" id="alert-speech-tab-archive" class="flex-1 py-3 text-sm font-bold border-b-2 border-transparent text-gray-400 focus:outline-none" role="tab" aria-selected="false">Archive</button>
                 </div>
-                <p id="alert-speech-status" class="text-[11px] font-semibold text-gray-500 dark:text-gray-400">Not playing</p>
+                <div id="alert-speech-current" class="min-h-0 flex-1 flex flex-col">
+                    <textarea id="alert-speech-text" class="min-h-0 w-full flex-1 resize-none border-0 bg-transparent px-5 py-4 text-[15px] leading-relaxed text-gray-900 outline-none dark:text-white" placeholder="Paste the notice, the briefing, or any other words to read."></textarea>
+                </div>
+                <div id="alert-speech-archive" class="hidden min-h-0 flex-1 overflow-y-auto" role="list"></div>
+                <div id="alert-speech-dock" class="shrink-0 border-t border-gray-200 bg-white px-5 pt-4 dark:border-gray-700 dark:bg-gray-900" style="padding-bottom: max(1rem, env(safe-area-inset-bottom))">
+                    <div class="flex items-center gap-3">
+                        <span id="alert-speech-elapsed" class="w-10 text-xs font-semibold tabular-nums text-gray-500">0:00</span>
+                        <input id="alert-speech-seek" type="range" min="0" max="1000" value="0" step="1" class="h-7 flex-1 accent-gray-900 dark:accent-white" aria-label="Position">
+                        <span id="alert-speech-total" class="w-10 text-right text-xs font-semibold tabular-nums text-gray-500">0:00</span>
+                    </div>
+                    <div class="mt-3 flex items-center justify-center gap-10">
+                        <button type="button" id="alert-speech-restart" class="flex h-11 w-11 items-center justify-center rounded-full text-gray-800 focus:outline-none dark:text-gray-100" aria-label="Start again">
+                            <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h2v12H6zM10 12l9 6V6z"/></svg>
+                        </button>
+                        <button type="button" id="alert-speech-play" data-speech="toggle" class="flex h-16 w-16 items-center justify-center rounded-full bg-gray-900 text-white focus:outline-none dark:bg-white dark:text-gray-900" aria-label="Play">
+                            <svg data-speech-icon class="h-7 w-7" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                        </button>
+                        <button type="button" id="alert-speech-stop" class="flex h-11 w-11 items-center justify-center rounded-full text-gray-800 focus:outline-none dark:text-gray-100" aria-label="Stop">
+                            <svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+                        </button>
+                    </div>
+                    <p id="alert-speech-status" class="mt-2 text-center text-xs font-semibold text-gray-500 dark:text-gray-400">Not playing</p>
+                </div>
             </div>
             
             <div id="alert-body" class="hidden mt-4 space-y-4">
@@ -22958,6 +23217,43 @@ const Admin = {
             };
         }
         const speechText = document.getElementById('alert-speech-text');
+        document.getElementById('alert-speech-tab-current')?.addEventListener('click', () => Admin.showSpeechTab('current'));
+        document.getElementById('alert-speech-tab-archive')?.addEventListener('click', () => Admin.showSpeechTab('archive'));
+        document.getElementById('alert-speech-archive')?.addEventListener('click', async (event) => {
+            const removeId = event.target?.closest?.('[data-speech-remove]')?.getAttribute('data-speech-remove');
+            if (removeId) {
+                event.preventDefault();
+                const yes = await Admin.secureChoice('Remove this reading', 'The saved audio and the text are deleted.', [
+                    { id: 'remove', label: 'Remove', primary: true },
+                ]);
+                if (yes !== 'remove') return;
+                const gone = await window.ntDeleteReadAloudArchive?.(removeId);
+                if (!gone?.ok && gone?.message && typeof showToast === 'function') showToast(gone.message, 'error');
+                if (Admin._speechTab === 'archive') Admin.loadSpeechArchive();
+                return;
+            }
+            const openId = event.target?.closest?.('[data-speech-open]')?.getAttribute('data-speech-open');
+            if (!openId) return;
+            Admin.showSpeechTab('current');
+            const opened = await window.ntOpenReadAloudArchive?.(openId);
+            if (!opened?.ok && opened?.message && typeof showToast === 'function') showToast(opened.message, 'error');
+        });
+        document.getElementById('alert-speech-seek')?.addEventListener('input', (event) => {
+            const ratio = Number(event.target?.value || 0) / 1000;
+            window.ntSeekOperatorSpeech?.(ratio);
+        });
+        document.getElementById('alert-speech-restart')?.addEventListener('click', () => {
+            const restarted = window.ntRestartOperatorSpeech?.();
+            if (restarted && restarted.ok === false && restarted.message && typeof showToast === 'function') {
+                showToast(restarted.message, 'info');
+            }
+        });
+        if (!window.__ntReadAloudArchiveRefresh) {
+            window.__ntReadAloudArchiveRefresh = true;
+            window.addEventListener('nt-readaloud-saved', () => {
+                if (Admin._speechTab === 'archive') Admin.loadSpeechArchive();
+            });
+        }
         document.getElementById('alert-speech-play')?.addEventListener('click', () => {
             const words = speechText?.value || '';
             const state = typeof window.ntOperatorSpeechState === 'function' ? window.ntOperatorSpeechState() : 'idle';
@@ -22971,7 +23267,7 @@ const Admin = {
             }
             const speak = window.ntSpeakOperatorCopy;
             if (typeof speak !== 'function') return;
-            speak(words).then((result) => {
+            speak(words, { archive: true }).then((result) => {
                 if (result?.hidden) return;
                 if (!result?.ok && result?.message && typeof showToast === 'function') showToast(result.message, 'error');
             });
