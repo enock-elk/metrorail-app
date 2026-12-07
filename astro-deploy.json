@@ -1,8 +1,8 @@
 {
   "sourceRepo": "enock-elk/next-train-astro",
-  "sourceSha": "328d7c1fb47c82750e6acece702f88dda514eb05",
+  "sourceSha": "990d52eb5a0ef9de9dbbe6b3165071a2bf331f73",
   "sourceRef": "main",
-  "deployedAt": "2026-12-07T02:18:51Z",
-  "workflowRun": "47734477406",
+  "deployedAt": "2026-12-07T06:50:11Z",
+  "workflowRun": "47766654202",
   "site": "https://nexttrain.co.za"
 }
