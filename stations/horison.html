@@ -197,12 +197,130 @@
         || low.indexOf('failed to fetch') !== -1
         || low.indexOf('authentication required') !== -1;
     }
+    function roleForHost(hostname) {
+      var host = String(hostname || '').toLowerCase();
+      if (!host) return 'network';
+      if (host.indexOf('firebaseio.com') !== -1) return 'database';
+      if (host.indexOf('jsdelivr.net') !== -1) return 'timetable copy';
+      if (host === 'cache.nexttrain.co.za' || host.slice(-22) === '.cache.nexttrain.co.za') return 'cache';
+      if (host.indexOf('workers.dev') !== -1) {
+        if (host.indexOf('telemetry') !== -1) return 'telemetry';
+        if (host.indexOf('cache') !== -1) return 'cache backup';
+        if (host.indexOf('community') !== -1) return 'community';
+        if (host.indexOf('reply') !== -1) return 'replies';
+        if (host.indexOf('-og') !== -1) return 'preview';
+        return 'worker';
+      }
+      if (host.indexOf('googleapis.com') !== -1 || host.indexOf('securetoken') !== -1) return 'sign-in';
+      if (host.indexOf('googleusercontent.com') !== -1) return 'photo';
+      if (host === 'nexttrain.co.za' || host.slice(-16) === '.nexttrain.co.za') return 'site';
+      return 'network';
+    }
+    function plainJob(pathname, role) {
+      var path = String(pathname || '');
+      var rules = [
+        [/killswitch/i, 'killswitch'],
+        [/grid_order/i, 'grid order'],
+        [/special_event/i, 'special event'],
+        [/maintenance/i, 'maintenance'],
+        [/\/features\b/i, 'features'],
+        [/exclusions/i, 'exclusions'],
+        [/disruptions/i, 'disruptions'],
+        [/schedules/i, 'schedule stamp'],
+        [/route_community/i, 'community room'],
+        [/community_activity/i, 'community activity'],
+        [/community_index/i, 'community index'],
+        [/station_reviews/i, 'station reviews'],
+        [/delay_reports/i, 'delay reports'],
+        [/moderation_queue/i, 'moderation'],
+        [/account_deletions/i, 'account deletions'],
+        [/account_directory/i, 'account directory'],
+        [/ride_share_log/i, 'share log'],
+        [/ride_pings/i, 'live shares'],
+        [/ride_votes/i, 'live votes'],
+        [/admin_state/i, 'admin state'],
+        [/sys_logs/i, 'system log'],
+        [/notices_meta/i, 'notices'],
+        [/\/notices\b/i, 'notices'],
+        [/public_profile/i, 'public profile'],
+        [/push_subscriptions/i, 'push'],
+        [/\/polls\b/i, 'poll'],
+        [/\/users\b/i, 'account'],
+        [/full-database|full_database|\/data\//i, 'timetable file'],
+        [/app-version/i, 'version'],
+        [/\/region\b/i, 'region guess'],
+        [/\/feedback\b/i, 'feedback'],
+        [/\/inbox\b/i, 'inbox']
+      ];
+      for (var i = 0; i < rules.length; i++) {
+        if (rules[i][0].test(path)) return rules[i][1];
+      }
+      return role || 'network';
+    }
+    function labelAddress(raw) {
+      var body = String(raw || '');
+      var suffix = '';
+      var loc = body.match(/^(.*):(\d+:\d+)([),.;\]]*)$/);
+      if (loc && loc[1].indexOf('://') !== -1) {
+        body = loc[1];
+        suffix = ':' + loc[2] + loc[3];
+      }
+      var trimmed = body.replace(/[),.;\]]+$/, '');
+      var tail = body.slice(trimmed.length);
+      try {
+        var url = new URL(trimmed);
+        var path = url.pathname.replace(/\.json$/i, '').replace(/\/+$/, '');
+        var role = roleForHost(url.hostname);
+        if (role === 'network') {
+          if (path && path !== '/') return role + path + tail + suffix;
+          return role + tail + suffix;
+        }
+        return plainJob(path, role);
+      } catch (e) {
+        return 'network' + tail + suffix;
+      }
+    }
+    function scrubLog(value) {
+      try {
+        var text = String(value == null ? '' : value);
+        if (!text) return text;
+        text = text.replace(/https?:\/\/[^\s"'<>\\]+/gi, function (raw) { return labelAddress(raw); });
+        text = text.replace(/eyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+){1,2}/g, '[token]');
+        text = text.replace(/\b(auth|token|access_token|id_token|refresh_token|api_key)=([^&\s"'\\]+)/gi, '$1=[token]');
+        text = text.replace(/[a-z0-9.-]*firebaseio\.com/gi, 'database');
+        text = text.replace(/[a-z0-9.-]*workers\.dev/gi, 'worker');
+        text = text.replace(/cdn\.jsdelivr\.net/gi, 'timetable copy');
+        text = text.replace(/cache\.nexttrain\.co\.za/gi, 'cache');
+        text = text.replace(/securetoken\.googleapis\.com/gi, 'sign-in');
+        text = text.replace(/[a-z0-9.-]*googleusercontent\.com/gi, 'photo');
+        text = text.replace(/\bAIza[0-9A-Za-z_-]{20,}/g, '[token]');
+        text = text.replace(/[?&](?:auth|token|access_token|id_token|refresh_token|api_key)=[^&\s"'\\]*/gi, '');
+        text = text.replace(/\b(?:database|cache backup|timetable copy|cache|telemetry|community|replies|preview|worker|sign-in|photo|site)\/[^\s"'<>]*/gi, function (match) {
+          var slash = match.indexOf('/');
+          return plainJob(match.slice(slash), match.slice(0, slash));
+        });
+        text = text.replace(/\b(?:route_community|community_activity|community_index|sys_logs|admin_state|ride_share_log|ride_pings|ride_votes|moderation_queue|account_deletions|account_directory|station_reviews|delay_reports|grid_order|notices_meta|push_subscriptions|public_profile|full-database|full_database)(?:\/[^\s"'<>]*)?/gi, function (match) {
+          return plainJob(match, 'database');
+        });
+        text = text.replace(/\bconfig\/[^\s"'<>]*/gi, function (match) { return plainJob(match, 'database'); });
+        text = text.replace(/\b(?:schedules|exclusions|disruptions|feedback|inbox)\/[^\s"'<>]*/gi, function (match) { return plainJob(match, 'database'); });
+        text = text.replace(/\bposts\/cp_[A-Za-z0-9_]+/g, 'community room');
+        text = text.replace(/\.json\b/gi, '');
+        return text;
+      } catch (e) {
+        return 'log redacted';
+      }
+    }
+    function textFromArgs(args) {
+      return scrubLog(Array.prototype.map.call(args, function (a) {
+        if (a instanceof Error) return a.message + ' ' + (a.stack || '');
+        try { return typeof a === 'object' ? JSON.stringify(a) : String(a); }
+        catch (e) { return String(a); }
+      }).join(' '));
+    }
     function saveLog(type, args) {
       try {
-        var msg = Array.prototype.map.call(args, function (a) {
-          if (a instanceof Error) return a.message + ' ' + (a.stack || '');
-          return typeof a === 'object' ? JSON.stringify(a) : String(a);
-        }).join(' ');
+        var msg = textFromArgs(args);
         var cap = type === 'ERROR' ? MAX_ERROR_LINE : MAX_LINE;
         if (msg.indexOf('NT Waterfall:') !== -1 && cap < 480) cap = 480;
         if (msg.length > cap) msg = msg.slice(0, cap);
@@ -231,12 +349,39 @@
         localStorage.setItem(LOG_KEY, JSON.stringify(logs));
       } catch (e) { /* quota */ }
     }
+    try {
+      var stored = JSON.parse(localStorage.getItem(LOG_KEY) || '[]');
+      if (Array.isArray(stored)) {
+        var changed = false;
+        for (var i = 0; i < stored.length; i++) {
+          if (!stored[i] || typeof stored[i].msg !== 'string') continue;
+          var cleaned = scrubLog(stored[i].msg);
+          if (cleaned !== stored[i].msg) {
+            stored[i].msg = cleaned;
+            changed = true;
+          }
+        }
+        if (changed) localStorage.setItem(LOG_KEY, JSON.stringify(stored));
+      }
+    } catch (e) { /* keep the box usable */ }
     var origLog = console.log, origWarn = console.warn, origError = console.error;
-    console.log = function () { saveLog('LOG', arguments); return origLog.apply(console, arguments); };
-    console.warn = function () { saveLog('WARN', arguments); return origWarn.apply(console, arguments); };
-    console.error = function () { saveLog('ERROR', arguments); return origError.apply(console, arguments); };
+    console.log = function () {
+      var text = textFromArgs(arguments);
+      saveLog('LOG', [text]);
+      return origLog.call(console, text);
+    };
+    console.warn = function () {
+      var text = textFromArgs(arguments);
+      saveLog('WARN', [text]);
+      return origWarn.call(console, text);
+    };
+    console.error = function () {
+      var text = textFromArgs(arguments);
+      saveLog('ERROR', [text]);
+      return origError.call(console, text);
+    };
     window.ntTrace = function (level, msg) {
-      var text = String(msg == null ? '' : msg);
+      var text = scrubLog(String(msg == null ? '' : msg));
       var type = level === 'error' ? 'ERROR' : (level === 'warn' ? 'WARN' : 'LOG');
       saveLog(type, [text]);
       try {
@@ -527,7 +672,7 @@ const trackSeo = true;
           document.head.appendChild(sentryScript);
         }, 3500);
       });
-    </script><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TrainStation","name":"Horison station","description":"Horison is listed on the Johannesburg to Randfontein sheet in Gauteng. Between Roodepoort and Princess. No published departures yet.","url":"https://nexttrain.co.za/stations/horison.html","geo":{"@type":"GeoCoordinates","latitude":-26.146612509666905,"longitude":27.86374942964767}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Next Train","item":{"@type":"WebPage","@id":"https://nexttrain.co.za/","name":"Next Train"}},{"@type":"ListItem","position":2,"name":"Routes","item":{"@type":"WebPage","@id":"https://nexttrain.co.za/routes.html","name":"Routes"}},{"@type":"ListItem","position":3,"name":"Gauteng","item":{"@type":"WebPage","@id":"https://nexttrain.co.za/regions/gauteng.html","name":"Gauteng"}},{"@type":"ListItem","position":4,"name":"Horison station","item":{"@type":"WebPage","@id":"https://nexttrain.co.za/stations/horison.html","name":"Horison station"}}]}]}</script><link rel="stylesheet" href="/_astro/vendor.D-mw37fU.css">
+    </script><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TrainStation","name":"Horison station","description":"Horison is listed on the Johannesburg to Randfontein sheet in Gauteng. Between Roodepoort and Princess. No published departures yet.","url":"https://nexttrain.co.za/stations/horison.html","geo":{"@type":"GeoCoordinates","latitude":-26.146612509666905,"longitude":27.86374942964767}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Next Train","item":{"@type":"WebPage","@id":"https://nexttrain.co.za/","name":"Next Train"}},{"@type":"ListItem","position":2,"name":"Routes","item":{"@type":"WebPage","@id":"https://nexttrain.co.za/routes.html","name":"Routes"}},{"@type":"ListItem","position":3,"name":"Gauteng","item":{"@type":"WebPage","@id":"https://nexttrain.co.za/regions/gauteng.html","name":"Gauteng"}},{"@type":"ListItem","position":4,"name":"Horison station","item":{"@type":"WebPage","@id":"https://nexttrain.co.za/stations/horison.html","name":"Horison station"}}]}]}</script><link rel="stylesheet" href="/_astro/vendor.7dD_4Bsm.css">
 <link rel="stylesheet" href="/_astro/account-delete.Dof6_FdJ.css">
 <style>.seo-open-bar{position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;align-items:center;justify-content:center;min-height:3.25rem;padding:.85rem 1rem calc(.85rem + env(safe-area-inset-bottom));background:#1d4ed8;color:#fff;font-weight:800;letter-spacing:-.01em;text-decoration:none;box-shadow:0 -10px 28px #0f172a29}.seo-open-bar:hover{background:#1e40af}body:has(#seo-open-bar){padding-bottom:calc(4.5rem + env(safe-area-inset-bottom))}#app-header~main h1{font-size:clamp(1.35rem,.85rem + 2.2vw,2.15rem);letter-spacing:-.03em;line-height:1.15}@media(min-width:1024px){#app-header~main{max-width:76rem;margin-inline:auto}#app-header~main .max-w-2xl,#app-header~main .max-w-6xl{max-width:none}#app-header~main h2{font-size:1.35rem;letter-spacing:-.02em}}#app-header~main .rounded-2xl,#app-header~main .rounded-xl{box-shadow:0 12px 32px #0f172a0f}
 .nt-zoom-controls{display:none}@media(hover:hover)and (pointer:fine){.nt-zoom-controls{display:flex;flex-direction:column;gap:.4rem;position:absolute;right:.75rem;bottom:.75rem;z-index:30}.nt-zoom-btn{width:2.5rem;height:2.5rem;border:0;border-radius:999px;background:#fffffff0;color:#0f172a;box-shadow:0 1px 4px #0f172a47;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}.nt-zoom-btn svg{width:1.15rem;height:1.15rem;pointer-events:none}.nt-zoom-btn:hover{background:#fff}.nt-zoom-btn:focus-visible{outline:2px solid #2563eb;outline-offset:2px}}#alert-image-lightbox .nt-zoom-controls{top:50%;bottom:auto;right:.75rem;transform:translateY(-50%)}
@@ -599,7 +744,7 @@ Submit review
           z-20, not z-[1]. The feed is also a stacking context. Pin and Delete
           hang below this header, so a matching z-index lets the later feed
           paint over the menu.
-        --> <header class="relative z-20 shrink-0 bg-white/95 dark:bg-gray-800/95 backdrop-blur-xl border-b border-gray-200 dark:border-gray-700 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2.5"> <div id="alerts-channel-home" class="flex items-center gap-2"> <button type="button" id="alerts-channel-back" class="p-2 rounded-full text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none" aria-label="Back"> <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg> </button> <div class="min-w-0 flex-1"> <h2 id="alerts-channel-title" class="text-lg font-black text-gray-900 dark:text-white tracking-tight leading-none">Alerts</h2> <p id="alerts-channel-sub" class="text-[11px] font-bold text-gray-500 dark:text-gray-400 mt-0.5">Service updates for your line</p> </div> </div> <div id="alerts-select-bar" class="hidden items-center gap-1"> <button type="button" id="alerts-select-back" class="p-2 rounded-full text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none" aria-label="Clear selection"> <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg> </button> <span id="alerts-select-count" class="text-lg font-black text-gray-900 dark:text-white tabular-nums">1</span> <span class="flex-1"></span> <button type="button" id="alerts-select-copy" class="p-2 rounded-full text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none" aria-label="Copy"> <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" stroke-width="2"></rect><path stroke-width="2" d="M4 16V6a2 2 0 012-2h10"></path></svg> </button> <button type="button" id="alerts-select-share" class="p-2 rounded-full text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none" aria-label="Share"> <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98"></path></svg> </button> <button type="button" id="alerts-select-menu-btn" class="hidden p-2 rounded-full text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none" aria-label="More" aria-haspopup="menu"> <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="12" cy="19" r="1.6"></circle></svg> </button> </div> <div id="alerts-select-menu" class="hidden absolute right-3 top-full z-30 mt-1 min-w-[10rem] rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xl py-1" role="menu"></div> </header> <div id="alerts-channel-scroll" class="relative z-[1] flex-1 overflow-y-auto custom-scrollbar px-3 py-3"> <div id="alerts-pin-strip" class="hidden mb-3"></div> <button type="button" id="alerts-load-earlier" class="hidden w-full mb-3 py-2 text-[11px] font-black uppercase tracking-wider text-blue-600 dark:text-blue-400 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm focus:outline-none">Show earlier</button> <div id="alerts-empty" class="hidden text-center py-16 px-6"> <p class="text-base font-black text-gray-800 dark:text-gray-100">No live alerts</p> <p class="text-sm text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">When Next Train posts a notice for your region or route, it will show up here.</p> </div> <div id="alerts-feed" class="space-y-3"></div> </div> <div id="alerts-channel-footer" class="relative z-[1] shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-gray-200 dark:border-gray-700 bg-white/90 dark:bg-gray-800/90 backdrop-blur-xl"> <button type="button" id="alerts-channel-footer-close" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-4 rounded-lg shadow-md transition-colors text-sm focus:outline-none" aria-label="Close alerts">Close</button> </div> </div> </div> <div id="alert-image-lightbox" class="fixed inset-0 bg-black z-[160] hidden flex-col [touch-action:none]" role="dialog" aria-modal="true" aria-label="Image Preview"> <div id="alert-image-lightbox-stage" class="relative flex-1 min-h-0 overflow-hidden flex items-center justify-center [touch-action:none]"> <img id="alert-image-lightbox-img" alt="Image Preview" draggable="false" decoding="sync" class="max-w-full max-h-full object-contain select-none pointer-events-none"> <div class="nt-zoom-controls" data-nt-zoom-controls> <button type="button" data-nt-zoom="in" class="nt-zoom-btn" aria-label="Zoom in"> <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg> </button> <button type="button" data-nt-zoom="out" class="nt-zoom-btn" aria-label="Zoom out"> <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"></path></svg> </button> </div>  </div> <button type="button" id="alert-image-lightbox-download" class="absolute top-[max(0.75rem,env(safe-area-inset-top))] left-3 z-20 w-11 h-11 rounded-full bg-black/55 text-white flex items-center justify-center border border-white/20 focus:outline-none [touch-action:manipulation]" aria-label="Download"> <svg class="w-6 h-6 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v10m0 0l-4-4m4 4l4-4M5 20h14"></path></svg> </button> <button type="button" id="alert-image-lightbox-share" class="hidden absolute top-[max(0.75rem,env(safe-area-inset-top))] left-16 z-20 w-11 h-11 rounded-full bg-black/55 text-white flex items-center justify-center border border-white/20 focus:outline-none [touch-action:manipulation]" aria-label="Share this photo"> <svg class="w-5 h-5 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98"></path></svg> </button> <button type="button" id="alert-image-lightbox-close" class="absolute top-[max(0.75rem,env(safe-area-inset-top))] right-3 z-20 w-11 h-11 rounded-full bg-black/55 text-white flex items-center justify-center border border-white/20 focus:outline-none [touch-action:manipulation]" aria-label="Close"> <svg class="w-6 h-6 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg> </button> <div id="alert-image-lightbox-dock" class="hidden absolute inset-x-0 bottom-0 z-10 shrink-0 px-3 pt-8 pb-[max(1rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black via-black/70 to-transparent pointer-events-none [touch-action:manipulation]"> <form id="alert-image-lightbox-form" class="pointer-events-auto flex flex-col gap-2 [touch-action:manipulation]"> <div id="alert-image-lightbox-quote" class="hidden items-stretch overflow-hidden rounded-xl bg-white text-gray-900"> <span class="w-1 shrink-0 bg-[#25D366]" aria-hidden="true"></span> <div class="min-w-0 flex-1 py-2 pl-2 pr-1"> <div id="alert-image-lightbox-quote-title" class="truncate text-[13px] font-semibold text-[#128C7E]"></div> <div class="text-[12px] text-gray-500">Photo</div> </div> <img id="alert-image-lightbox-quote-img" alt="" class="m-1 h-12 w-12 shrink-0 rounded object-cover"> </div> <div class="flex items-center gap-2"> <input id="alert-image-lightbox-reply" type="text" enterkeyhint="send" autocomplete="off" maxlength="2000" placeholder="Reply" class="min-w-0 flex-1 rounded-full border border-white/15 bg-white/10 px-4 py-2.5 text-[16px] text-white placeholder:text-white/70 focus:outline-none [touch-action:manipulation]"> <div id="alert-image-lightbox-react" class="flex shrink-0 items-center gap-1.5" role="group" aria-label="Reactions"></div> <button type="submit" id="alert-image-lightbox-send" class="hidden h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#25D366] text-white focus:outline-none [touch-action:manipulation]" aria-label="Send"> <svg class="pointer-events-none h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3.4 20.6 21 12 3.4 3.4l2.2 7.2L16 12l-10.4 1.4-2.2 7.2z"></path></svg> </button> </div> </form> </div> </div>  <script type="module" src="/_astro/SeoAlerts.astro_astro_type_script_index_0_lang.BNAc-Zet.js"></script> <script>
+        --> <header class="relative z-20 shrink-0 bg-white/95 dark:bg-gray-800/95 backdrop-blur-xl border-b border-gray-200 dark:border-gray-700 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2.5"> <div id="alerts-channel-home" class="flex items-center gap-2"> <button type="button" id="alerts-channel-back" class="p-2 rounded-full text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none" aria-label="Back"> <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg> </button> <div class="min-w-0 flex-1"> <h2 id="alerts-channel-title" class="text-lg font-black text-gray-900 dark:text-white tracking-tight leading-none">Alerts</h2> <p id="alerts-channel-sub" class="text-[11px] font-bold text-gray-500 dark:text-gray-400 mt-0.5">Service updates for your line</p> </div> </div> <div id="alerts-select-bar" class="hidden items-center gap-1"> <button type="button" id="alerts-select-back" class="p-2 rounded-full text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none" aria-label="Clear selection"> <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg> </button> <span id="alerts-select-count" class="text-lg font-black text-gray-900 dark:text-white tabular-nums">1</span> <span class="flex-1"></span> <button type="button" id="alerts-select-copy" class="p-2 rounded-full text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none" aria-label="Copy"> <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" stroke-width="2"></rect><path stroke-width="2" d="M4 16V6a2 2 0 012-2h10"></path></svg> </button> <button type="button" id="alerts-select-share" class="p-2 rounded-full text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none" aria-label="Share"> <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98"></path></svg> </button> <button type="button" id="alerts-select-menu-btn" class="hidden p-2 rounded-full text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none" aria-label="More" aria-haspopup="menu"> <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="12" cy="19" r="1.6"></circle></svg> </button> </div> <div id="alerts-select-menu" class="hidden absolute right-3 top-full z-30 mt-1 min-w-[10rem] rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xl py-1" role="menu"></div> </header> <div id="alerts-channel-scroll" class="relative z-[1] flex-1 overflow-y-auto custom-scrollbar px-3 py-3"> <div id="alerts-pin-strip" class="hidden mb-3"></div> <button type="button" id="alerts-load-earlier" class="hidden w-full mb-3 py-2 text-[11px] font-black uppercase tracking-wider text-blue-600 dark:text-blue-400 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm focus:outline-none">Show earlier</button> <div id="alerts-empty" class="hidden text-center py-16 px-6"> <p class="text-base font-black text-gray-800 dark:text-gray-100">No live alerts</p> <p class="text-sm text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">When Next Train posts a notice for your region or route, it will show up here.</p> </div> <div id="alerts-feed" class="space-y-3"></div> </div> <div id="alerts-channel-footer" class="relative z-[1] shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-gray-200 dark:border-gray-700 bg-white/90 dark:bg-gray-800/90 backdrop-blur-xl"> <button type="button" id="alerts-channel-footer-close" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-4 rounded-lg shadow-md transition-colors text-sm focus:outline-none" aria-label="Close alerts">Close</button> </div> </div> </div> <div id="alert-image-lightbox" class="fixed inset-0 bg-black z-[160] hidden flex-col [touch-action:none]" role="dialog" aria-modal="true" aria-label="Image Preview"> <div id="alert-image-lightbox-stage" class="relative flex-1 min-h-0 overflow-hidden flex items-center justify-center [touch-action:none]"> <img id="alert-image-lightbox-img" alt="Image Preview" draggable="false" decoding="sync" class="max-w-full max-h-full object-contain select-none pointer-events-none"> <div class="nt-zoom-controls" data-nt-zoom-controls> <button type="button" data-nt-zoom="in" class="nt-zoom-btn" aria-label="Zoom in"> <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg> </button> <button type="button" data-nt-zoom="out" class="nt-zoom-btn" aria-label="Zoom out"> <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"></path></svg> </button> </div>  </div> <button type="button" id="alert-image-lightbox-download" class="absolute top-[max(0.75rem,env(safe-area-inset-top))] left-3 z-20 w-11 h-11 rounded-full bg-black/55 text-white flex items-center justify-center border border-white/20 focus:outline-none [touch-action:manipulation]" aria-label="Download"> <svg class="w-6 h-6 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v10m0 0l-4-4m4 4l4-4M5 20h14"></path></svg> </button> <button type="button" id="alert-image-lightbox-share" class="hidden absolute top-[max(0.75rem,env(safe-area-inset-top))] left-16 z-20 w-11 h-11 rounded-full bg-black/55 text-white flex items-center justify-center border border-white/20 focus:outline-none [touch-action:manipulation]" aria-label="Share this photo"> <svg class="w-5 h-5 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98"></path></svg> </button> <button type="button" id="alert-image-lightbox-close" class="absolute top-[max(0.75rem,env(safe-area-inset-top))] right-3 z-20 w-11 h-11 rounded-full bg-black/55 text-white flex items-center justify-center border border-white/20 focus:outline-none [touch-action:manipulation]" aria-label="Close"> <svg class="w-6 h-6 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg> </button> <div id="alert-image-lightbox-dock" class="hidden absolute inset-x-0 bottom-0 z-10 shrink-0 px-3 pt-8 pb-[max(1rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black via-black/70 to-transparent pointer-events-none [touch-action:manipulation]"> <form id="alert-image-lightbox-form" class="pointer-events-auto flex flex-col gap-2 [touch-action:manipulation]"> <div id="alert-image-lightbox-quote" class="hidden items-stretch overflow-hidden rounded-xl bg-white text-gray-900"> <span class="w-1 shrink-0 bg-[#25D366]" aria-hidden="true"></span> <div class="min-w-0 flex-1 py-2 pl-2 pr-1"> <div id="alert-image-lightbox-quote-title" class="truncate text-[13px] font-semibold text-[#128C7E]"></div> <div class="text-[12px] text-gray-500">Photo</div> </div> <img id="alert-image-lightbox-quote-img" alt="" class="m-1 h-12 w-12 shrink-0 rounded object-cover"> </div> <div class="flex items-center gap-2"> <input id="alert-image-lightbox-reply" type="text" enterkeyhint="send" autocomplete="off" maxlength="2000" placeholder="Reply" class="min-w-0 flex-1 rounded-full border border-white/15 bg-white/10 px-4 py-2.5 text-[16px] text-white placeholder:text-white/70 focus:outline-none [touch-action:manipulation]"> <div id="alert-image-lightbox-react" class="flex shrink-0 items-center gap-1.5" role="group" aria-label="Reactions"></div> <button type="submit" id="alert-image-lightbox-send" class="hidden h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#25D366] text-white focus:outline-none [touch-action:manipulation]" aria-label="Send"> <svg class="pointer-events-none h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3.4 20.6 21 12 3.4 3.4l2.2 7.2L16 12l-10.4 1.4-2.2 7.2z"></path></svg> </button> </div> </form> </div> </div>  <script type="module" src="/_astro/SeoAlerts.astro_astro_type_script_index_0_lang.DKuxgr7p.js"></script> <script>
       function ntFitJhbLabels() {
         var nodes = document.querySelectorAll('[data-jhb-long]');
         for (var i = 0; i < nodes.length; i++) {
