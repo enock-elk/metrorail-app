@@ -2565,13 +2565,16 @@ const Admin = {
             sniff,
             isPdf: sniff.ext === 'pdf',
             fileName: `${stem}.${sniff.ext}`,
+            displayName: (typeof window.sanitizeDocumentLabel === 'function'
+                ? window.sanitizeDocumentLabel(file.name)
+                : '') || sniff.ext.toUpperCase(),
             metadata: { contentType: sniff.mime },
         };
     },
 
     uploadAlertImage: async (file, secret) => {
         const prepared = await Admin.prepareSafeUpload(file);
-        if (prepared.isPdf) throw new Error('Choose a photo, not a PDF.');
+        if (prepared.isPdf || prepared.sniff?.kind) throw new Error('Choose a photo, not a document.');
         if (file.size > 4 * 1024 * 1024) throw new Error('Photo is too large. Max 4MB.');
         const token = secret || await Admin.getAuthKey();
         if (!token) throw new Error('Sign in again to post.');
@@ -2588,6 +2591,20 @@ const Admin = {
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.url) throw new Error(data.error || 'Could not upload that photo.');
         return data.url;
+    },
+
+    uploadPublicDocument: async (file, prepared) => {
+        if (typeof window.uploadPublicDocument !== 'function') throw new Error('Upload is not ready yet.');
+        const token = await Admin.getAuthKey();
+        if (!token) throw new Error('Sign in again to post.');
+        const base = (typeof window.COMMUNITY_WORKER_URL === 'string' && window.COMMUNITY_WORKER_URL)
+            || 'https://nexttrain-community.enock.workers.dev';
+        return window.uploadPublicDocument(file, {
+            token,
+            workerBase: base,
+            target: 'alerts',
+            label: prepared?.displayName || '',
+        });
     },
 
     /** Media and Upload a photo. Newer phones show ten. Installed phones still keep four. */
@@ -2618,8 +2635,8 @@ const Admin = {
         for (const file of chosen) {
             try {
                 const prepared = await Admin.prepareSafeUpload(file);
-                if (prepared.isPdf) {
-                    if (typeof showToast === 'function') showToast('Choose a photo, not a PDF.', 'error');
+                if (prepared.isPdf || prepared.sniff?.kind) {
+                    if (typeof showToast === 'function') showToast('Choose a photo, not a document.', 'error');
                     continue;
                 }
                 const url = await Admin.uploadAlertImage(file, secret);
@@ -2647,14 +2664,19 @@ const Admin = {
             : (notice || {})
     ),
 
-    inlineAttachmentHtml: function(url, isPdf) {
+    inlineAttachmentHtml: function(url, isPdf, label) {
         const safe = typeof window.sanitizeAttachmentDisplayUrl === 'function'
             ? window.sanitizeAttachmentDisplayUrl(url)
             : '';
         if (!safe) return '';
         const href = typeof escapeHTML === 'function' ? escapeHTML(safe) : safe;
-        if (isPdf) {
-            return `&nbsp;<a href="${href}" target="_blank" rel="noopener noreferrer" class="text-blue-500 dark:text-blue-400 underline font-bold px-1 inline-flex items-center gap-1">${Admin.icon('file', 'w-3.5 h-3.5')} View Attached PDF</a>&nbsp;`;
+        const kind = isPdf === true ? 'pdf' : (typeof isPdf === 'string' ? isPdf : '');
+        if (kind) {
+            const clean = (typeof window.sanitizeDocumentLabel === 'function'
+                ? window.sanitizeDocumentLabel(label)
+                : '') || (kind === 'pdf' ? 'PDF document' : 'Document');
+            const shown = typeof escapeHTML === 'function' ? escapeHTML(clean) : clean;
+            return `&nbsp;<a href="${href}" target="_blank" rel="noopener noreferrer" data-doc-name="${shown}" data-doc-kind="${kind}" class="text-blue-500 dark:text-blue-400 underline font-bold px-1 inline-flex items-center gap-1">${Admin.icon('file', 'w-3.5 h-3.5')} ${shown}</a>&nbsp;`;
         }
         return `<br><img src="${href}" data-nt-src="${href}" alt="" referrerpolicy="no-referrer" draggable="false" class="nt-composer-image" style="display:block;width:100%;max-width:100%;height:auto;min-height:4rem;white-space:normal;object-fit:contain;background:#f3f4f6;border-radius:12px;margin:8px 0"><br>`;
     },
@@ -2710,7 +2732,8 @@ const Admin = {
                 ? window.renderLazyPosterHtml(laid.imageUrls)
                 : '';
             if (typeof window.renderAlertVideoMarkup === 'function') media += window.renderAlertVideoMarkup(laid.videoUrls);
-            if (typeof window.renderAlertPdfMarkup === 'function') media += window.renderAlertPdfMarkup(laid.pdfUrls);
+            if (typeof window.renderAlertPdfMarkup === 'function') media += window.renderAlertPdfMarkup(laid.pdfUrls, laid.pdfNames);
+            if (typeof window.renderOfficeFileMarkup === 'function') media += window.renderOfficeFileMarkup(laid.officeItems);
             if (media && laid.imageUrls.length) {
                 media = media.replace(
                     /class="[^"]*"(\s+data-alert-media)/,
@@ -7425,10 +7448,17 @@ const Admin = {
             clickCount++;
             
             if (clickTimer) clearTimeout(clickTimer);
-            clickTimer = setTimeout(() => { clickCount = 0; }, 2000); 
-            
-            if (clickCount >= 5) {
+            clickTimer = setTimeout(() => {
                 clickCount = 0;
+                window.__ntPaintUnlockLeft?.(0);
+            }, 2000); 
+            
+            if (clickCount < 5) {
+                window.__ntPaintUnlockLeft?.(clickCount);
+                return;
+            }
+            clickCount = 0;
+            window.__ntPaintUnlockLeft?.(0);
 
                 if (Admin.isAllowlistedAdmin(Admin.currentUser) || window.isSimMode) {
                     if (devModal) {
@@ -7446,7 +7476,6 @@ const Admin = {
                     // before it shows the Google sheet.
                     window.ntOpenOperatorSignIn();
                 }
-            }
         });
     },
 
@@ -10140,7 +10169,7 @@ const Admin = {
                     .admin-grid-view > #telemetry-panel { overflow: hidden !important; }
                     .admin-grid-view > #telemetry-panel [id$="-header-btn"] { overflow: hidden; }
                     .admin-grid-view > #telemetry-panel #telemetry-last-sync { display: none !important; }
-                    .admin-grid-view > div:not(.hidden):not(:empty):not([data-admin-shell="empty"]):not([data-admin-subview="true"]):hover { transform: scale(1.02); box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1); border-color: #3b82f6; }
+                    .admin-grid-view > div:not(.hidden):not(:empty):not([data-admin-shell="empty"]):not([data-admin-subview="true"]):hover { transform: none; box-shadow: none; border-color: color-mix(in srgb, var(--nt-primary) 35%, var(--nt-border)); background: color-mix(in srgb, var(--nt-primary) 6%, var(--nt-surface)); }
                     .admin-grid-view > div [id$="-body"] { display: none !important; }
                     .admin-grid-view > div [id$="-header-btn"] { flex-direction: column; justify-content: center; height: 100%; align-items: center; text-align: center; margin-bottom: 0 !important; position: relative; overflow: visible; }
                     .admin-grid-view > div [id$="-header-btn"] > span:not(.admin-unread-badge) { flex-direction: column; align-items: center; width: 100%; display: flex; }
@@ -10176,34 +10205,36 @@ const Admin = {
                       justify-content: center;
                       align-items: center;
                       cursor: pointer;
-                      background: #fff;
-                      border: 1px solid #e5e7eb;
-                      border-radius: 0.75rem;
-                      box-shadow: 0 1px 3px 0 rgba(0,0,0,0.1), 0 1px 2px -1px rgba(0,0,0,0.1);
+                      background: var(--nt-surface);
+                      border: 1px solid var(--nt-border);
+                      border-radius: var(--nt-radius-card, 1rem);
+                      box-shadow: none;
                       padding: 1rem;
-                      transition: transform 0.2s, box-shadow 0.2s;
-                      color: #64748b;
+                      transition: background-color 0.15s ease, border-color 0.15s ease;
+                      color: var(--nt-text);
                     }
                     .dark .admin-inner-tile {
-                      background: #1f2937;
-                      border-color: #374151;
-                      color: #94a3b8;
+                      background: var(--nt-surface);
+                      border-color: var(--nt-border);
+                      color: var(--nt-text);
                     }
                     .admin-inner-tile:hover {
-                      transform: scale(1.02);
-                      box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
-                      border-color: #3b82f6;
+                      transform: none;
+                      box-shadow: none;
+                      border-color: color-mix(in srgb, var(--nt-primary) 35%, var(--nt-border));
+                      background: color-mix(in srgb, var(--nt-primary) 6%, var(--nt-surface));
                     }
                     .admin-inner-tile .admin-tile-icon { margin-bottom: 8px; }
                     .admin-inner-tile .admin-tile-icon svg { width: 1.75rem; height: 1.75rem; }
                     .admin-inner-tile > span > span:not(.admin-tile-icon) {
-                      font-size: 10px;
-                      font-weight: 800;
-                      letter-spacing: 0.04em;
-                      text-transform: uppercase;
-                      line-height: 1.15;
+                      font-size: 0.8125rem;
+                      font-weight: 650;
+                      letter-spacing: 0;
+                      text-transform: none;
+                      line-height: 1.2;
                       text-align: center;
                       padding: 0 4px;
+                      color: var(--nt-text);
                     }
 
                     /* Compact corner unread pills - never stretch across the tile */
@@ -10243,30 +10274,30 @@ const Admin = {
                     }
                     /* Ensure tile titles stay readable in dark grid cards */
                     .admin-grid-view > div [id$="-header-btn"] {
-                      color: #64748b;
+                      color: var(--nt-text);
                     }
                     .dark .admin-grid-view > div [id$="-header-btn"] {
-                      color: #94a3b8;
+                      color: var(--nt-text);
                     }
                     .admin-grid-view > div [id$="-header-btn"] > span > span:not(.admin-tile-icon):not(.admin-unread-badge) {
                       opacity: 1 !important;
-                      color: inherit !important;
+                      color: var(--nt-text) !important;
                       max-width: 100%;
                       padding: 0 4px;
-                      line-height: 1.15;
-                      font-size: 10px;
-                      font-weight: 800;
-                      letter-spacing: 0.04em;
-                      text-transform: uppercase;
+                      line-height: 1.2;
+                      font-size: 0.8125rem;
+                      font-weight: 650;
+                      letter-spacing: 0;
+                      text-transform: none;
                     }
                 `;
                 document.head.appendChild(gridStyleEl);
             } else {
-                if (!gridStyleEl.textContent.includes('text-transform: uppercase')) {
+                if (gridStyleEl.textContent.includes('text-transform: uppercase')) {
                     gridStyleEl.textContent += `
-                    .admin-grid-view > div [id$="-header-btn"] > span > span:not(.admin-tile-icon):not(.admin-unread-badge) {
-                      opacity: 1 !important; max-width: 100%; padding: 0 4px; line-height: 1.15;
-                      font-size: 10px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase;
+                    .admin-grid-view > div [id$="-header-btn"] > span > span:not(.admin-tile-icon):not(.admin-unread-badge),
+                    .admin-inner-tile > span > span:not(.admin-tile-icon) {
+                      font-size: 0.8125rem; font-weight: 650; letter-spacing: 0; text-transform: none; color: var(--nt-text);
                     }`;
                 }
                 // Patch live sessions that still force display:flex onto empty/hidden shells
@@ -10288,7 +10319,7 @@ const Admin = {
                     #alert-hub.admin-inner-hub.hidden { display: none !important; }
                     .admin-inner-tile { height: 110px; display: flex; flex-direction: column; justify-content: center; align-items: center; cursor: pointer; background: #fff; border: 1px solid #e5e7eb; border-radius: 0.75rem; box-shadow: 0 1px 3px 0 rgba(0,0,0,0.1); padding: 1rem; color: #64748b; }
                     .dark .admin-inner-tile { background: #1f2937; border-color: #374151; color: #94a3b8; }
-                    .admin-inner-tile > span > span:not(.admin-tile-icon) { font-size: 10px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }`;
+                    .admin-inner-tile > span > span:not(.admin-tile-icon) { font-size: 0.8125rem; font-weight: 650; letter-spacing: 0; text-transform: none; color: var(--nt-text); }`;
                 }
             }
 
@@ -14431,8 +14462,19 @@ const Admin = {
                 const when = row.createdAt ? Admin.formatDate(Number(row.createdAt)) : '-';
                 const stars = '★'.repeat(Math.max(0, Math.min(5, Number(row.rating) || 0)))
                     + '☆'.repeat(Math.max(0, 5 - Math.max(0, Math.min(5, Number(row.rating) || 0))));
+                const amenityLabel = (id) => ({
+                    tickets: 'Do they sell tickets',
+                    toilets: 'Are there toilets',
+                    safe: 'Is it safe',
+                    lights: 'Are there lights',
+                    lit: 'Well lit after dark',
+                    clean: 'Usually clean',
+                    staff: 'Staff or security present',
+                    shelter: 'Shelter from rain / sun',
+                    accessible: 'Easy access (ramps / lifts)',
+                }[id] || id);
                 const amenities = Array.isArray(row.amenities) && row.amenities.length
-                    ? `<p class="text-[10px] text-gray-500 dark:text-gray-400 mt-1">${esc(row.amenities.join(' · '))}</p>`
+                    ? `<p class="text-[10px] text-gray-500 dark:text-gray-400 mt-1">${esc(row.amenities.map(amenityLabel).join(' · '))}</p>`
                     : '';
                 const contact = row.contact
                     ? `<p class="text-[10px] font-mono text-gray-500 dark:text-gray-400 mt-1 break-all">Contact: ${esc(row.contact)}</p>`
@@ -14623,6 +14665,24 @@ const Admin = {
             if (!reportId) throw new Error('Missing moderation report id');
             const { kind, routeId, postId, replyId, payload } = validateHeldCommunityPublish(report);
             const routePath = `route_community/${routeId}/posts/${postId}`;
+            const livePath = kind === 'community_post' ? routePath : `${routePath}/replies/${replyId}`;
+            const liveRes = await fetch(`${dynamicEndpoint}${livePath}.json?auth=${secret}`);
+            const live = liveRes.ok ? await liveRes.json() : null;
+            const alreadyDeleted = !!(live && (
+                live.deleted === true
+                || live.body === 'Deleted message'
+                || live.body === 'Deleted by an Admin'
+            ));
+            if (alreadyDeleted) {
+                await markModerationStatus(dynamicEndpoint, secret, reportId, {
+                    status: 'approved',
+                    resolution: 'already_deleted',
+                    approvedAt: Date.now(),
+                });
+                const err = new Error('This message is already deleted.');
+                err.alreadyDeleted = true;
+                throw err;
+            }
             let replyCount = 0;
             if (kind === 'community_reply') {
                 const repliesRes = await fetch(`${dynamicEndpoint}${routePath}/replies.json?auth=${secret}`);
@@ -14891,6 +14951,7 @@ const Admin = {
                     }
                 }
                 Admin._communityMonitorRows = rows;
+                try { Admin.syncHoldModal?.(); } catch { /* the sheet is optional until the thread opens */ }
                 const totalUnread = rows.reduce((sum, row) => sum + row.unread, 0);
                 Admin._communityChatUnread = totalUnread;
                 const mqSeenAt = Date.now();
@@ -14912,6 +14973,107 @@ const Admin = {
                 Admin.fetchStationReviews?.({ silent: true });
 
                 const esc = (value) => ntAdminSecureEscape(String(value == null ? '' : value));
+                const openCommunityHolds = (row) => (row?.held || []).filter((item) => {
+                    const type = String(item?.type || '').toLowerCase();
+                    const status = String(item?.status || 'open');
+                    const done = ['closed', 'resolved', 'approved', 'rejected', 'dismissed'].includes(status);
+                    const community = type === 'auto_hold' && (item?.publish?.kind === 'community_post' || item?.publish?.kind === 'community_reply');
+                    return community && !done;
+                });
+                Admin._holdMinimized = Admin._holdMinimized === true;
+                const ensureHoldChrome = () => {
+                    if (document.getElementById('nt-hold-modal')) return;
+                    const modal = document.createElement('div');
+                    modal.id = 'nt-hold-modal';
+                    modal.className = 'fixed inset-0 z-[140] hidden';
+                    modal.innerHTML = `
+                        <div class="nt-hold-scrim absolute inset-0 bg-black/45"></div>
+                        <div class="absolute inset-x-0 bottom-0 z-[1] mx-auto w-full max-w-md rounded-t-2xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-2xl px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]" role="dialog" aria-modal="true" aria-labelledby="nt-hold-title">
+                            <div class="flex items-center justify-between gap-3 mb-2">
+                                <h3 id="nt-hold-title" class="text-base font-black text-gray-900 dark:text-white">Held message</h3>
+                                <button type="button" id="nt-hold-min" class="h-9 px-3 rounded-full bg-gray-100 dark:bg-gray-800 text-xs font-bold text-gray-700 dark:text-gray-200 focus:outline-none">Minimize</button>
+                            </div>
+                            <p id="nt-hold-route" class="text-[13px] text-gray-500 dark:text-gray-400"></p>
+                            <div id="nt-hold-body" class="mt-3 space-y-3 max-h-[50vh] overflow-y-auto"></div>
+                        </div>`;
+                    document.body.appendChild(modal);
+                    const floatBtn = document.createElement('button');
+                    floatBtn.id = 'nt-hold-float';
+                    floatBtn.type = 'button';
+                    floatBtn.className = 'hidden fixed z-[140] right-4 h-12 px-4 rounded-full bg-amber-500 text-white text-sm font-bold shadow-lg focus:outline-none';
+                    floatBtn.style.bottom = 'calc(5.5rem + env(safe-area-inset-bottom, 0px))';
+                    floatBtn.textContent = 'Held';
+                    document.body.appendChild(floatBtn);
+                    modal.querySelector('.nt-hold-scrim')?.addEventListener('click', () => Admin.minimizeHoldModal?.());
+                    document.getElementById('nt-hold-min')?.addEventListener('click', () => Admin.minimizeHoldModal?.());
+                    floatBtn.addEventListener('click', () => {
+                        Admin._holdMinimized = false;
+                        Admin.syncHoldModal?.();
+                    });
+                };
+                Admin.minimizeHoldModal = () => {
+                    Admin._holdMinimized = true;
+                    document.getElementById('nt-hold-modal')?.classList.add('hidden');
+                    const count = Number(document.getElementById('nt-hold-float')?.dataset.count || 0);
+                    const floatBtn = document.getElementById('nt-hold-float');
+                    if (floatBtn) {
+                        floatBtn.classList.toggle('hidden', count < 1);
+                        floatBtn.textContent = count > 1 ? `Held ${count}` : 'Held';
+                    }
+                };
+                Admin.syncHoldModal = () => {
+                    ensureHoldChrome();
+                    const routeId = document.getElementById('mq-thread')?.dataset?.route || Admin._mqOpenCard?.dataset?.communityRoute || '';
+                    const row = (Admin._communityMonitorRows || []).find((item) => item.routeId === routeId);
+                    const holds = openCommunityHolds(row);
+                    const modal = document.getElementById('nt-hold-modal');
+                    const floatBtn = document.getElementById('nt-hold-float');
+                    const body = document.getElementById('nt-hold-body');
+                    const routeEl = document.getElementById('nt-hold-route');
+                    const previous = Number(floatBtn?.dataset.count || 0);
+                    if (floatBtn) floatBtn.dataset.count = String(holds.length);
+                    if (holds.length !== previous) {
+                        try { window.ntTrace?.('info', holds.length ? `NT Hold: ${holds.length} waiting` : 'NT Hold: clear'); } catch { /* ignore */ }
+                    }
+                    if (!holds.length || !routeId) {
+                        modal?.classList.add('hidden');
+                        floatBtn?.classList.add('hidden');
+                        Admin._holdMinimized = false;
+                        return;
+                    }
+                    const routesObj = (typeof ROUTES !== 'undefined' && ROUTES) || window.ROUTES || {};
+                    const routeName = String(routesObj[routeId]?.name || Admin._mqOpenCard?.dataset?.communityName || routeId).replace(/\s*<->\s*/g, ' – ');
+                    if (routeEl) routeEl.textContent = holds.length > 1 ? `${routeName} · ${holds.length} held` : routeName;
+                    if (body) {
+                        body.innerHTML = holds.map((item) => {
+                            const snippet = esc(item.snippet || item.body || item.publish?.payload?.body || '');
+                            const reason = esc(item.reason || 'review');
+                            const id = esc(item.reportId || item._key);
+                            const uid = item.targetUid || item.publish?.payload?.uid || '';
+                            return `<article class="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 p-3" data-mq-id="${id}">
+                                <p class="text-[11px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300">${reason}</p>
+                                ${snippet ? `<p class="mt-1 text-[15px] leading-snug text-gray-900 dark:text-white break-words">"${snippet}"</p>` : ''}
+                                <div class="mq-report-actions">
+                                    <button type="button" class="mq-approve-community" data-id="${id}">Approve</button>
+                                    <button type="button" class="mq-reject-community" data-id="${id}">Reject</button>
+                                    <button type="button" class="mq-safe" data-id="${id}">Safe</button>
+                                    ${uid ? `<button type="button" class="mq-lookup-uid" data-uid="${esc(uid)}">Look up</button>` : ''}
+                                </div>
+                            </article>`;
+                        }).join('');
+                        Admin.bindHeldActions?.(body);
+                    }
+                    if (Admin._holdMinimized) {
+                        modal?.classList.add('hidden');
+                        if (floatBtn) {
+                            floatBtn.classList.remove('hidden');
+                            floatBtn.textContent = holds.length > 1 ? `Held ${holds.length}` : 'Held';
+                        }
+                        return;
+                    }
+                    floatBtn?.classList.add('hidden');
+                    modal?.classList.remove('hidden');
+                };
                 const formatWhen = (value) => value ? Admin.formatDate(Number(value)) : 'No activity yet';
                 const reportClosed = (status) => ['closed', 'resolved', 'approved', 'rejected', 'dismissed'].includes(String(status || 'open'));
                 const renderHeld = (r) => {
@@ -15407,9 +15569,15 @@ const Admin = {
                     }
                     const held = document.getElementById('mq-thread-held');
                     if (held) {
-                        held.innerHTML = row ? (row.held || []).map(renderHeld).join('') : '';
-                        bindHeldActions(held);
+                        const inline = (row?.held || []).filter((item) => {
+                            const type = String(item?.type || '').toLowerCase();
+                            return !(type === 'auto_hold' && (item?.publish?.kind === 'community_post' || item?.publish?.kind === 'community_reply'));
+                        });
+                        held.innerHTML = inline.map(renderHeld).join('');
+                        Admin.bindHeldActions?.(held);
                     }
+                    Admin._holdMinimized = false;
+                    Admin.syncHoldModal?.();
                     try {
                         await Promise.all([Admin._communityLoadRoute(card), markRouteSeen(card)]);
                     } catch (e) {
@@ -15682,7 +15850,7 @@ const Admin = {
                     Admin._mqClearSelection?.();
                 });
 
-                const bindHeldActions = (root) => {
+                Admin.bindHeldActions = (root) => {
                 if (!root) return;
                 root.querySelectorAll('.mq-safe').forEach((btn) => {
                     btn.onclick = async () => {
@@ -15762,6 +15930,11 @@ const Admin = {
                             if (typeof showToast === 'function') showToast('Community message approved', 'success');
                             Admin.fetchModerationQueue();
                         } catch (e) {
+                            if (e?.alreadyDeleted) {
+                                if (typeof showToast === 'function') showToast('This message is already deleted.', 'warning');
+                                Admin.fetchModerationQueue();
+                                return;
+                            }
                             if (typeof showToast === 'function') showToast(e?.message || 'Approve failed', 'error');
                             btn.disabled = false;
                         }
@@ -15849,7 +16022,7 @@ const Admin = {
                     box.innerHTML = reports.length
                         ? reports.map(renderHeld).join('')
                         : `<p class="text-[15px] text-gray-400 text-center py-8">${mode === 'dismissed' ? 'No dismissed reports.' : 'No open reports.'}</p>`;
-                    bindHeldActions(box);
+                    Admin.bindHeldActions?.(box);
                     box.onclick = list.onclick;
                 };
                 Admin.paintCommunityReports();
@@ -16234,14 +16407,39 @@ const Admin = {
                 });
                 if (!banAtRes.ok) throw new Error(`Ban write failed (${banAtRes.status}) at devices/.../bannedAt`);
             }
+            const writeBanIndex = async (id, source) => {
+                if (!id) return;
+                const res = await fetch(`${dynamicEndpoint}shadow_bans/${encodeURIComponent(id)}.json?auth=${secret}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        id,
+                        until,
+                        mode: banMode,
+                        bannedAt: now,
+                        source,
+                        displayName: null,
+                    }),
+                });
+                if (!res.ok) throw new Error(`Ban index failed (${res.status})`);
+            };
+            try {
+                await writeBanIndex(uid, 'user');
+                if (deviceId && deviceId !== uid) await writeBanIndex(deviceId, 'device');
+            } catch (indexErr) {
+                console.warn('Ban index', indexErr);
+            }
             if (banMode !== 'warning') {
                 if (typeof window.trustAddToBlockList === 'function') {
-                    window.trustAddToBlockList(uid);
-                    if (deviceId) window.trustAddToBlockList(deviceId);
+                    window.trustAddToBlockList(uid, until);
+                    if (deviceId) window.trustAddToBlockList(deviceId, until);
                 } else if (window.trustLocalBlockList) {
                     window.trustLocalBlockList.add(uid);
                     if (deviceId) window.trustLocalBlockList.add(deviceId);
                 }
+            }
+            if (typeof window.trustRefreshShadowBanCloak === 'function') {
+                window.trustRefreshShadowBanCloak().catch(() => {});
             }
             if (typeof showToast === 'function') showToast(`${banMode === 'warning' ? 'Warning set' : 'Shadow-banned'} (${choice.label}) - mode: ${modeLabel}`, 'success');
             if (typeof Admin.fetchActiveBans === 'function') Admin.fetchActiveBans();
@@ -16276,9 +16474,22 @@ const Admin = {
             };
             await clearFlag(`users/${encodeURIComponent(uid)}/flags`);
             if (deviceId) await clearFlag(`devices/${encodeURIComponent(deviceId)}/flags`);
+            const dropIndex = async (id) => {
+                if (!id) return;
+                await fetch(`${dynamicEndpoint}shadow_bans/${encodeURIComponent(id)}.json?auth=${secret}`, { method: 'DELETE' });
+            };
+            try {
+                await dropIndex(uid);
+                if (deviceId && deviceId !== uid) await dropIndex(deviceId);
+            } catch (indexErr) {
+                console.warn('Ban index', indexErr);
+            }
             if (typeof window.trustRemoveFromBlockList === 'function') {
                 window.trustRemoveFromBlockList(uid);
                 if (deviceId) window.trustRemoveFromBlockList(deviceId);
+            }
+            if (typeof window.trustRefreshShadowBanCloak === 'function') {
+                window.trustRefreshShadowBanCloak().catch(() => {});
             }
             if (typeof showToast === 'function') showToast('Ban lifted', 'success');
             if (typeof Admin.fetchActiveBans === 'function') Admin.fetchActiveBans();
@@ -16739,11 +16950,12 @@ const Admin = {
         }
         select.dataset.premiumBound = '1';
         const span2 = select.classList.contains('col-span-2');
+        const flex1 = select.classList.contains('flex-1');
         select.classList.add('sr-only');
         select.tabIndex = -1;
-        select.classList.remove('col-span-2', 'h-10', 'h-11', 'px-2', 'px-3');
+        select.classList.remove('col-span-2', 'flex-1', 'h-10', 'h-11', 'px-2', 'px-3');
         const wrap = document.createElement('div');
-        wrap.className = `nt-premium-select relative min-w-0${span2 ? ' col-span-2' : ''}`;
+        wrap.className = `nt-premium-select relative min-w-0${span2 ? ' col-span-2' : ''}${flex1 ? ' flex-1' : ''}`;
         select.parentNode.insertBefore(wrap, select);
         wrap.appendChild(select);
         const trigger = document.createElement('button');
@@ -16765,6 +16977,21 @@ const Admin = {
             document.addEventListener('click', () => {
                 document.querySelectorAll('.nt-premium-list').forEach((el) => el.classList.add('hidden'));
             });
+            const watchRoot = document.getElementById('dev-modal') || document.body;
+            if (typeof MutationObserver === 'function' && !window.__ntPremiumSelectWatch) {
+                window.__ntPremiumSelectWatch = true;
+                let pending = false;
+                const watch = new MutationObserver(() => {
+                    if (pending) return;
+                    pending = true;
+                    requestAnimationFrame(() => {
+                        pending = false;
+                        Admin.upgradeAdminMenus(document.getElementById('dev-modal') || document.body);
+                    });
+                });
+                watch.observe(watchRoot, { childList: true, subtree: true });
+            }
+            Admin.upgradeAdminMenus(watchRoot);
         }
         select.addEventListener('change', paint);
         if (typeof MutationObserver === 'function') {
@@ -16793,6 +17020,24 @@ const Admin = {
             list.style.zIndex = '260';
         };
         trigger.addEventListener('click', () => requestAnimationFrame(place));
+    },
+
+    /** In-app menu for admin <select>s. Skips hidden fields and the maintenance menus. */
+    upgradeAdminMenus: (root) => {
+        const scope = root && root.querySelectorAll ? root : document.getElementById('dev-modal');
+        if (!scope) return;
+        scope.querySelectorAll('select').forEach((select) => {
+            if (!select || select.multiple) return;
+            if (select.hidden || select.hasAttribute('hidden')) return;
+            if (select.classList.contains('hidden') || select.classList.contains('sr-only') || select.classList.contains('nt-native-select')) return;
+            if (select.id === 'maint-icon' || select.id === 'maint-tone') return;
+            if (select.dataset.premiumBound === '1') {
+                Admin.liftPremiumSelect(select);
+                return;
+            }
+            Admin.bindPremiumSelect(select);
+            Admin.liftPremiumSelect(select);
+        });
     },
 
     // --- PHASE 7: USER TRUST / SHADOW-BAN LOOKUP ---
@@ -17462,23 +17707,20 @@ const Admin = {
                 if (!secret) throw new Error('not signed in - open Admin while logged in as an admin account');
                 const dynamicEndpoint = typeof DYNAMIC_BASE_URL !== 'undefined' ? DYNAMIC_BASE_URL : 'https://metrorail-next-train-default-rtdb.firebaseio.com/';
                 const auth = `?auth=${encodeURIComponent(secret)}`;
-                const [usersRes, devicesRes] = await Promise.all([
-                    fetch(`${dynamicEndpoint}users.json${auth}`),
-                    fetch(`${dynamicEndpoint}devices.json${auth}`),
-                ]);
-                if (!usersRes.ok) throw new Error(`users HTTP ${usersRes.status}`);
-                const users = await usersRes.json() || {};
-                const devices = devicesRes.ok ? (await devicesRes.json() || {}) : {};
                 const now = Date.now();
                 const seen = new Set();
                 const bans = [];
-
                 const pushBan = (id, record, source) => {
                     if (!id || seen.has(id)) return;
-                    const flags = record?.flags || {};
-                    if (flags.shadowBanned !== true) return;
-                    const until = Number(flags.shadowBannedUntil || 0);
-                    if (until > 0 && now > until) return; // expired
+                    const flags = record?.flags || record || {};
+                    const active = flags.shadowBanned === true || flags.mode;
+                    if (flags.shadowBanned === false) return;
+                    if (!active && !flags.mode) return;
+                    if (flags.shadowBanned != null && flags.shadowBanned !== true && !flags.mode) return;
+                    const until = Number(flags.shadowBannedUntil != null ? flags.shadowBannedUntil : flags.until || 0);
+                    if (flags.shadowBanned === true || flags.mode) {
+                        if (until > 0 && now > until) return;
+                    } else return;
                     seen.add(id);
                     bans.push({
                         id,
@@ -17486,19 +17728,39 @@ const Admin = {
                         displayName: record.displayName || (source === 'device' ? 'Device guest' : '-'),
                         email: record.email || null,
                         until,
-                        bannedAt: Number(flags.shadowBannedAt || 0),
-                        mode: flags.shadowBanMode || 'offline',
+                        bannedAt: Number(flags.shadowBannedAt || flags.bannedAt || 0),
+                        mode: flags.shadowBanMode || flags.mode || 'offline',
                         bannedBy: flags.shadowBannedBy || null,
-                        deviceId: source === 'device' ? id : null,
+                        deviceId: source === 'device' ? id : (record.deviceId || null),
                     });
                 };
-
-                Object.entries(users).forEach(([uid, u]) => pushBan(uid, u, /^usr_/i.test(uid) ? 'device-stub' : 'user'));
-                Object.entries(devices).forEach(([deviceId, d]) => {
-                    // Prefer linked account if already listed; else show device-level ban
-                    if (d?.uid && seen.has(d.uid)) return;
-                    pushBan(deviceId, { flags: d?.flags || {}, displayName: d?.uid ? `Device / ${d.uid}` : 'Device' }, 'device');
+                const indexRes = await fetch(`${dynamicEndpoint}shadow_bans.json${auth}`);
+                const index = indexRes.ok ? (await indexRes.json() || {}) : {};
+                Object.entries(index || {}).forEach(([id, row]) => {
+                    if (!row || typeof row !== 'object' || String(id).startsWith('_')) return;
+                    pushBan(id, {
+                        displayName: row.displayName || null,
+                        flags: {
+                            shadowBanned: true,
+                            shadowBannedUntil: row.until,
+                            shadowBannedAt: row.bannedAt,
+                            shadowBanMode: row.mode,
+                        },
+                        deviceId: row.source === 'device' ? id : null,
+                    }, row.source === 'device' ? 'device' : 'user');
                 });
+                const me = Admin.currentUser?.uid || '';
+                const ownDevice = (typeof window !== 'undefined' && (window.NEXT_TRAIN_DEVICE_ID || (typeof safeStorage !== 'undefined' ? safeStorage.getItem('next_train_device_id') : ''))) || '';
+                const readFlags = async (path, id, source) => {
+                    if (!id) return;
+                    const res = await fetch(`${dynamicEndpoint}${path}.json${auth}`);
+                    if (!res.ok) return;
+                    const flags = await res.json();
+                    if (!flags || flags.shadowBanned !== true) return;
+                    pushBan(id, { flags, displayName: source === 'device' ? 'This phone' : 'This account' }, source);
+                };
+                await readFlags(`users/${encodeURIComponent(me)}/flags`, me, 'user');
+                if (ownDevice && ownDevice !== me) await readFlags(`devices/${encodeURIComponent(ownDevice)}/flags`, ownDevice, 'device');
 
                 bans.sort((a, b) => (b.bannedAt || 0) - (a.bannedAt || 0));
 
@@ -18517,7 +18779,7 @@ const Admin = {
                             <div>
                                 <label for="admin-reply-guide-files" class="block text-[11px] font-bold uppercase tracking-widest text-gray-500 dark:text-gray-400 mb-1.5">Attachments for this draft</label>
                                 <p class="text-[11px] text-gray-500 dark:text-gray-400 leading-snug mb-2">Photos or PDFs the AI should read with your note (ticket photos, notices, screenshots).</p>
-                                <input id="admin-reply-guide-files" type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" multiple class="block w-full text-xs text-gray-600 dark:text-gray-300" />
+                                <input id="admin-reply-guide-files" type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" multiple class="block w-full text-xs text-gray-600 dark:text-gray-300" />
                                 <p id="admin-reply-guide-files-meta" class="mt-2 text-[10px] text-gray-500 dark:text-gray-400"></p>
                             </div>
                         </div>
@@ -19866,7 +20128,7 @@ const Admin = {
                                 if (labelEl) labelEl.innerHTML = originalLabel;
                                 try {
                                     const url = await window.firebaseGetDownloadURL(uploadTask.snapshot.ref);
-                                    if (!editor || !Admin.placeComposerAttachment(editor, url, isPdf, savedRange)) {
+                                    if (!editor || !Admin.placeComposerAttachment(editor, url, prepared.sniff?.kind || isPdf, savedRange, prepared.displayName)) {
                                         if (typeof showToast === 'function') showToast("Failed to insert attachment link", "error");
                                         this.value = '';
                                         return;
@@ -20472,7 +20734,7 @@ const Admin = {
         const sep = `<div class="w-px h-4 bg-gray-300 dark:bg-gray-600 my-auto mx-0.5 shrink-0"></div>`;
         const media = fileInputId
             ? `<button type="button" id="${fileLabelId}" onmousedown="event.preventDefault(); Admin.saveCursorRange();" ontouchstart="Admin.saveCursorRange()" onclick="Admin.pickMediaSource('${fileInputId}', '${id}')" class="shrink-0 px-2 py-1 text-xs font-medium text-purple-600 dark:text-purple-400 hover:bg-gray-200 dark:hover:bg-gray-600 rounded flex items-center justify-center gap-1 focus:outline-none cursor-pointer whitespace-nowrap" title="Add up to ${Admin.composerImageMax || 10} photos, a GIF, a PDF, or a YouTube / Vimeo / video link">${Admin.icon('paperclip', 'w-3.5 h-3.5')} Media</button>
-                            <input type="file" id="${fileInputId}" class="hidden" accept="image/*,.pdf" multiple>`
+                            <input type="file" id="${fileInputId}" class="hidden" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx" multiple>`
             : '';
         const alignL = '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h10M4 18h16"></path></svg>';
         const alignC = '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M7 12h10M4 18h16"></path></svg>';
@@ -20781,10 +21043,11 @@ const Admin = {
         slot.classList.add('hidden');
     },
 
-    placeComposerAttachment: (editor, url, isPdf, savedRange) => {
+    placeComposerAttachment: (editor, url, isPdf, savedRange, label) => {
         if (!editor) return false;
-        if (!isPdf && Admin.addComposerImage(editor, url)) return true;
-        const htmlToInsert = Admin.inlineAttachmentHtml(url, isPdf);
+        const kind = isPdf === true ? 'pdf' : (typeof isPdf === 'string' ? isPdf : '');
+        if (!kind && Admin.addComposerImage(editor, url)) return true;
+        const htmlToInsert = Admin.inlineAttachmentHtml(url, kind || 'pdf', label);
         if (!htmlToInsert) return false;
         Admin.focusEditorSafely(editor);
         if (savedRange) {
@@ -22106,6 +22369,7 @@ const Admin = {
         const nextList = listed.filter((n) => String(n.id || n._key) !== id).concat([payload]);
         await Admin.writeNoticesMeta(target, secret, nextList);
         await Admin.writePollVoteMeta(id, payload.poll, secret, payload.expiresAt);
+        Admin.rememberNoticeCard(target, payload, false);
         return payload;
     },
 
@@ -22160,7 +22424,27 @@ const Admin = {
         ));
         await Admin.writeNoticesMeta(target, secret, nextList);
         await Admin.writePollVoteMeta(noticeId, next.poll, secret, next.expiresAt);
+        Admin.rememberNoticeCard(target, next, false);
         return next;
+    },
+
+    /** Keep a public copy of the notice in storage so a community card can still open it. */
+    rememberNoticeCard: (target, notice, sealed = false) => {
+        const id = String(notice?.id || notice?._key || '').trim();
+        const source = String(target || notice?._sourceKey || notice?.clearedFrom || '').trim();
+        if (!id || !source) return;
+        const base = String(window.COMMUNITY_WORKER_URL || 'https://nexttrain-community.enock.workers.dev').replace(/\/$/, '');
+        Admin.getAuthKey().then((secret) => {
+            if (!secret) return null;
+            return fetch(`${base}/alerts/card`, {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${secret}`,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ source, id, sealed: !!sealed, notice }),
+            });
+        }).catch(() => {});
     },
 
     archiveActiveNotice: async (target, secret, noticeData = null, noticeId = null) => {
@@ -22198,6 +22482,7 @@ const Admin = {
         const archiveUrl = `${dynamicEndpoint}notices_archive/${archKey}.json?auth=${secret}`;
         const archRes = await fetch(archiveUrl, { method: 'PUT', body: JSON.stringify(archived) });
         if (!archRes.ok) throw new Error('Failed to write notices_archive');
+        Admin.rememberNoticeCard(target, archived, true);
 
         const isLegacy = node && (node.message || node.text)
             && !Object.entries(node).some(([k, v]) => k !== 'reactions' && v && typeof v === 'object' && (v.message || v.text));
@@ -24128,7 +24413,9 @@ const Admin = {
                     const picked = [...this.files];
                     const file = picked[0];
                     this.value = '';
-                    if (picked.length > 1 || !(await Admin.prepareSafeUpload(file).catch(() => null))?.isPdf) {
+                    const probe = await Admin.prepareSafeUpload(file).catch(() => null);
+                    const isDocument = !!(probe?.isPdf || probe?.sniff?.kind);
+                    if (picked.length > 1 || !isDocument) {
                         await Admin.addAlertPhotosFromFiles(picked, editor);
                         Admin._savedRange = null;
                         return;
@@ -24141,60 +24428,24 @@ const Admin = {
                         return;
                     }
 
-                    if (!prepared.isPdf) {
+                    if (!(prepared.isPdf || prepared.sniff?.kind)) {
                         await Admin.addAlertPhotosFromFiles([file], editor);
                         Admin._savedRange = null;
                         return;
                     }
 
-                    if (!window.firebaseStorage || !window.firebaseStorageRef || !window.firebaseUploadBytesResumable || !window.firebaseGetDownloadURL) {
-                        if (typeof showToast === 'function') showToast("Storage SDK not ready. Check connection.", "error");
-                        this.value = '';
-                        return;
-                    }
-
-                    if (typeof showToast === 'function') showToast("Uploading Attachment...", "info", 30000);
-
+                    if (typeof showToast === 'function') showToast('Uploading attachment...', 'info', 30000);
                     try {
-                        const isPdf = prepared.isPdf;
-                        const fileName = prepared.fileName;
-                        const storageReference = window.firebaseStorageRef(window.firebaseStorage, `admin_attachments/${fileName}`);
-                        
-                        const uploadTask = window.firebaseUploadBytesResumable(storageReference, file, prepared.metadata);
-                        const labelEl = document.getElementById('alert-upload-label');
-                        const originalLabel = labelEl ? labelEl.innerHTML : `${Admin.icon('paperclip', 'w-3.5 h-3.5')} Insert Media`;
-                        
-                        uploadTask.on('state_changed', 
-                            (snapshot) => {
-                                const progress = Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100);
-                                if (labelEl) labelEl.innerHTML = `${progress}%`;
-                            }, 
-                            (error) => {
-                                if (typeof showToast === 'function') showToast("Upload failed", "error");
-                                console.error("Inline Upload error:", error);
-                                if (labelEl) labelEl.innerHTML = originalLabel;
-                                this.value = '';
-                            }, 
-                            async () => {
-                                if (labelEl) labelEl.innerHTML = originalLabel;
-                                try {
-                                    const url = await window.firebaseGetDownloadURL(uploadTask.snapshot.ref);
-                                    if (!editor || !Admin.placeComposerAttachment(editor, url, isPdf, savedRange)) {
-                                        if (typeof showToast === 'function') showToast("Failed to insert attachment link", "error");
-                                        this.value = '';
-                                        return;
-                                    }
-                                    Admin._savedRange = null;
-                                    if (typeof showToast === 'function') showToast("Attachment inserted!", "success");
-                                } catch(e) {
-                                    if (typeof showToast === 'function') showToast("Failed to insert attachment link", "error");
-                                }
-                                this.value = '';
-                            }
-                        );
-                    } catch(e) {
-                        if (typeof showToast === 'function') showToast("Upload system error.", "error");
-                        this.value = '';
+                        const url = await Admin.uploadPublicDocument(file, prepared);
+                        const placed = editor && Admin.placeComposerAttachment(editor, url, prepared.sniff?.kind || prepared.isPdf, savedRange, prepared.displayName);
+                        Admin._savedRange = null;
+                        if (!placed) {
+                            if (typeof showToast === 'function') showToast('Failed to insert attachment link', 'error');
+                            return;
+                        }
+                        if (typeof showToast === 'function') showToast('Attachment inserted!', 'success');
+                    } catch (err) {
+                        if (typeof showToast === 'function') showToast(err.message || 'Upload failed', 'error');
                     }
                 }
             });
@@ -25473,52 +25724,28 @@ const Admin = {
                         return;
                     }
 
-                    if (!window.firebaseStorage || !window.firebaseStorageRef || !window.firebaseUploadBytesResumable || !window.firebaseGetDownloadURL) {
-                        if (typeof showToast === 'function') showToast("Storage SDK not ready. Check connection.", "error");
-                        this.value = '';
-                        return;
-                    }
-
-                    if (typeof showToast === 'function') showToast("Uploading Attachment...", "info", 30000);
-
+                    if (typeof showToast === 'function') showToast('Uploading attachment...', 'info', 30000);
                     try {
-                        const isPdf = prepared.isPdf;
-                        const fileName = prepared.fileName;
-                        const storageReference = window.firebaseStorageRef(window.firebaseStorage, `admin_attachments/${fileName}`);
-                        const uploadTask = window.firebaseUploadBytesResumable(storageReference, file, prepared.metadata);
-                        const labelEl = document.getElementById('disr-upload-label');
-                        const originalLabel = labelEl ? labelEl.innerHTML : `${Admin.icon('paperclip', 'w-3.5 h-3.5')} Media`;
-
-                        uploadTask.on('state_changed',
-                            (snapshot) => {
-                                const progress = Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100);
-                                if (labelEl) labelEl.innerHTML = `${progress}%`;
-                            },
-                            (error) => {
-                                if (typeof showToast === 'function') showToast("Upload failed", "error");
-                                console.error("Incident upload error:", error);
-                                if (labelEl) labelEl.innerHTML = originalLabel;
-                                this.value = '';
-                            },
-                            async () => {
-                                if (labelEl) labelEl.innerHTML = originalLabel;
-                                try {
-                                    const url = await window.firebaseGetDownloadURL(uploadTask.snapshot.ref);
-                                    if (!editor || !Admin.placeComposerAttachment(editor, url, isPdf, savedRange)) {
-                                        if (typeof showToast === 'function') showToast("Failed to insert attachment link", "error");
-                                        this.value = '';
-                                        return;
-                                    }
-                                    Admin._savedRange = null;
-                                    if (typeof showToast === 'function') showToast("Attachment inserted!", "success");
-                                } catch (e) {
-                                    if (typeof showToast === 'function') showToast("Failed to insert attachment link", "error");
-                                }
-                                this.value = '';
-                            }
+                        const isDocument = prepared.isPdf || prepared.sniff?.kind;
+                        const url = isDocument
+                            ? await Admin.uploadPublicDocument(file, prepared)
+                            : await Admin.uploadAlertImage(file);
+                        const placed = editor && Admin.placeComposerAttachment(
+                            editor,
+                            url,
+                            isDocument ? (prepared.sniff?.kind || prepared.isPdf) : false,
+                            savedRange,
+                            prepared.displayName,
                         );
-                    } catch (e) {
-                        if (typeof showToast === 'function') showToast("Upload system error.", "error");
+                        Admin._savedRange = null;
+                        this.value = '';
+                        if (!placed) {
+                            if (typeof showToast === 'function') showToast('Failed to insert attachment link', 'error');
+                            return;
+                        }
+                        if (typeof showToast === 'function') showToast('Attachment inserted!', 'success');
+                    } catch (err) {
+                        if (typeof showToast === 'function') showToast(err.message || 'Upload failed', 'error');
                         this.value = '';
                     }
                 }
