@@ -2866,6 +2866,18 @@ const Admin = {
             return true;
         }
         if (Admin.isGridMode) return false;
+        if (fromPopState) {
+            const hashLeft = location.hash || '';
+            const leftHub = hashLeft !== '#dev' && !hashLeft.startsWith('#dev-');
+            if (leftHub) {
+                Admin.isGridMode = true;
+                Admin._drillStack = [];
+                window._adminDrillBackLock = false;
+                if (typeof closeSmoothModal === 'function') closeSmoothModal('dev-modal', true);
+                else document.getElementById('dev-modal')?.classList.add('hidden');
+                return true;
+            }
+        }
         if (typeof window.ntStopOperatorSpeech === 'function') window.ntStopOperatorSpeech();
         Admin._drillStack = [];
 
@@ -7443,8 +7455,14 @@ const Admin = {
         let clickCount = 0;
         let clickTimer = null;
 
+        appTitle.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            try { window.getSelection()?.removeAllRanges(); } catch { /* ignore */ }
+        });
         appTitle.addEventListener('click', (e) => {
-            e.preventDefault(); 
+            e.preventDefault();
+            try { window.getSelection()?.removeAllRanges(); } catch { /* ignore */ } 
             clickCount++;
             
             if (clickTimer) clearTimeout(clickTimer);
@@ -9061,7 +9079,7 @@ const Admin = {
                     <button id="drill-back-btn" class="mr-3 p-1.5 rounded-full bg-gray-100 dark:bg-gray-700 text-gray-500 hover:text-gray-900 dark:hover:text-white transition-colors focus:outline-none shadow-sm shrink-0">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg>
                     </button>
-                    <span class="truncate flex-grow text-lg min-w-0" style="font-family: 'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif"></span>
+                    <span class="truncate flex-grow text-lg min-w-0"></span>
                 `;
                 const titleSpan = titleH3.querySelector('span.truncate');
                 if (titleSpan) titleSpan.textContent = cardTitle;
@@ -13010,7 +13028,7 @@ const Admin = {
                     const alertFallback = quoteBtn.getAttribute('data-alert-fallback') || '';
                     const alertKind = quoteBtn.getAttribute('data-alert-kind') || '';
                     if (alertId || alertFallback) {
-                        Admin.viewContextAlert(alertId || null, alertFallback, alertKind);
+                        Admin.viewContextAlert(alertId || null, alertFallback, alertKind, quoteBtn.getAttribute('data-trip-route') || '');
                     } else {
                         const threadBody = quoteBtn.closest('.feedback-thread-body');
                         Admin.jumpToQuotedFeedback(
@@ -13063,6 +13081,7 @@ const Admin = {
                     const chevron = header.querySelector('.chevron-icon');
                     if (chevron) chevron.classList.add('rotate-180');
                     Admin.clearFeedbackReactionNotices(body);
+                    requestAnimationFrame(() => Admin.fitInboxRouteLabels(body));
                 } else {
                     body.classList.add('hidden');
                     header.parentElement?.classList.remove('fb-thread-open');
@@ -15047,12 +15066,15 @@ const Admin = {
                     if (body) {
                         body.innerHTML = holds.map((item) => {
                             const snippet = esc(item.snippet || item.body || item.publish?.payload?.body || '');
-                            const reason = esc(item.reason || 'review');
                             const id = esc(item.reportId || item._key);
                             const uid = item.targetUid || item.publish?.payload?.uid || '';
-                            return `<article class="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 p-3" data-mq-id="${id}">
-                                <p class="text-[11px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300">${reason}</p>
-                                ${snippet ? `<p class="mt-1 text-[15px] leading-snug text-gray-900 dark:text-white break-words">"${snippet}"</p>` : ''}
+                            const from = esc(Admin.commuterLabel(uid) || 'Passenger');
+                            return `<article class="nt-hold-card" data-mq-id="${id}" data-community-held="true">
+                                <div class="nt-hold-card-head">
+                                    <p class="nt-hold-card-title">Held for review</p>
+                                </div>
+                                <p class="nt-hold-card-from">${from}</p>
+                                ${snippet ? `<p class="nt-hold-card-quote">${snippet}</p>` : ''}
                                 <div class="mq-report-actions">
                                     <button type="button" class="mq-approve-community" data-id="${id}">Approve</button>
                                     <button type="button" class="mq-reject-community" data-id="${id}">Reject</button>
@@ -15137,7 +15159,7 @@ const Admin = {
                         ? `source: ${String(sourceLabel).replace(/</g, '')} · device: ${Admin.commuterLabel(deviceId) || '-'} · contact: ${(contact || '-').toString().slice(0, 24)}`
                         : `target uid: ${Admin.commuterLabel(r.targetUid) || '-'} - post: ${(r.targetPostId || '-').toString().slice(0, 18)}`;
                     const lookupBtn = lookupUid
-                        ? `<button type="button" class="mq-lookup-uid text-[10px] font-bold text-blue-600 dark:text-blue-400 underline" data-uid="${esc(lookupUid)}">Look up</button>`
+                        ? `<button type="button" class="mq-lookup-uid" data-uid="${esc(lookupUid)}">Look up</button>`
                         : '';
                     const statusLabel = status === 'approved'
                         ? (isFeedbackHold ? 'Approved to Feedback Hub' : 'Approved')
@@ -15153,9 +15175,21 @@ const Admin = {
                                 <button type="button" class="mq-safe" data-id="${esc(r.reportId || r._key)}">Safe</button>
                                 ${lookupBtn}
                             </div>`);
-                    return `<div class="${isCommunityHold ? 'border-2 border-dashed border-amber-400 bg-amber-50/80 dark:bg-amber-950/20' : 'border border-rose-300 bg-rose-50/70 dark:bg-rose-950/20'} rounded-xl p-3 text-left ${closed ? 'opacity-50' : ''}" data-mq-id="${esc(r.reportId || r._key)}" data-community-held="${isCommunityHold ? 'true' : 'false'}">
+                    if (isCommunityHold) {
+                        const from = esc(Admin.commuterLabel(lookupUid) || 'Passenger');
+                        return `<article class="nt-hold-card ${closed ? 'is-closed' : ''}" data-mq-id="${esc(r.reportId || r._key)}" data-community-held="true">
+                            <div class="nt-hold-card-head">
+                                <p class="nt-hold-card-title">Held for review</p>
+                                <time>${esc(when)}</time>
+                            </div>
+                            <p class="nt-hold-card-from">${from}</p>
+                            ${snippet ? `<p class="nt-hold-card-quote">${snippet}</p>` : ''}
+                            ${actions}
+                        </article>`;
+                    }
+                    return `<div class="border border-rose-300 bg-rose-50/70 dark:bg-rose-950/20 rounded-xl p-3 text-left ${closed ? 'opacity-50' : ''}" data-mq-id="${esc(r.reportId || r._key)}" data-community-held="false">
                             <div class="flex justify-between gap-2 mb-1">
-                                <p class="text-xs font-black text-gray-900 dark:text-white">${isCommunityHold ? 'HELD - ' : ''}${esc(type)}</p>
+                                <p class="text-xs font-black text-gray-900 dark:text-white">${esc(type)}</p>
                                 <span class="text-[9px] font-mono text-gray-400 shrink-0">${esc(when)}</span>
                             </div>
                             <p class="text-[10px] text-gray-500 font-mono mb-1 break-all">${esc(metaLine)}</p>
@@ -15850,6 +15884,21 @@ const Admin = {
                     Admin._mqClearSelection?.();
                 });
 
+                const dismissHeldCard = (id) => {
+                    const key = String(id || '');
+                    if (!key) return;
+                    document.querySelectorAll('[data-mq-id]').forEach((el) => {
+                        if (el.getAttribute('data-mq-id') === key) el.remove();
+                    });
+                    (Admin._communityMonitorRows || []).forEach((row) => {
+                        if (!Array.isArray(row.held)) return;
+                        row.held = row.held.filter((item) => String(item?.reportId || item?._key || '') !== key);
+                    });
+                    if (Admin._mqCache && Admin._mqCache[key]) {
+                        Admin._mqCache[key] = { ...Admin._mqCache[key], status: 'closed' };
+                    }
+                    try { Admin.syncHoldModal?.(); } catch { /* the sheet follows the row */ }
+                };
                 Admin.bindHeldActions = (root) => {
                 if (!root) return;
                 root.querySelectorAll('.mq-safe').forEach((btn) => {
@@ -15869,6 +15918,7 @@ const Admin = {
                                 }),
                             });
                             if (!put.ok) throw new Error('fail');
+                            dismissHeldCard(id);
                             if (typeof showToast === 'function') showToast('Marked safe. The message stays up.', 'success');
                             Admin.fetchModerationQueue();
                         } catch (e) {
@@ -15927,10 +15977,12 @@ const Admin = {
                         btn.disabled = true;
                         try {
                             await Admin.approveHeldCommunity(report);
+                            dismissHeldCard(id);
                             if (typeof showToast === 'function') showToast('Community message approved', 'success');
                             Admin.fetchModerationQueue();
                         } catch (e) {
                             if (e?.alreadyDeleted) {
+                                dismissHeldCard(id);
                                 if (typeof showToast === 'function') showToast('This message is already deleted.', 'warning');
                                 Admin.fetchModerationQueue();
                                 return;
@@ -15949,6 +16001,7 @@ const Admin = {
                         btn.disabled = true;
                         try {
                             await Admin.rejectHeldCommunity(report);
+                            dismissHeldCard(id);
                             if (typeof showToast === 'function') showToast('Community message rejected', 'success');
                             const banUid = report.targetUid || report.publish?.payload?.uid || '';
                             if (banUid && typeof Admin.applyShadowBan === 'function') {
@@ -20401,7 +20454,118 @@ const Admin = {
         setTimeout(() => el.classList.remove('ring-2', 'ring-blue-400', 'rounded-xl'), 1600);
     },
 
-    viewContextAlert: async (alertId, fallbackText, alertKind = '') => {
+    prettyStationLabel: (name) => String(name || '')
+        .replace(/\s+station$/i, '')
+        .toLowerCase()
+        .replace(/\b[a-z]/g, (ch) => ch.toUpperCase()),
+
+    quotedTripFromText: (text) => {
+        if (typeof window.parseQuotedTrip === 'function') return window.parseQuotedTrip(text);
+        return null;
+    },
+
+    previewQuotedTrip: (trip, fallbackText, routeId) => {
+        const modal = document.getElementById('notice-modal');
+        const content = document.getElementById('notice-content');
+        if (!modal || !content) {
+            if (typeof showToast === 'function') showToast('Trip preview unavailable.', 'error');
+            return;
+        }
+        const parsed = trip || Admin.quotedTripFromText(fallbackText);
+        const origin = parsed?.origin || '';
+        const dest = parsed?.dest || '';
+        const dayLabel = parsed?.dayLabel || '';
+        const dayType = parsed?.dayType || '';
+        const routeKey = String(routeId || '').trim();
+        const region = (typeof ROUTES !== 'undefined' && ROUTES[routeKey]?.region) || '';
+        const fromLabel = Admin.prettyStationLabel(origin);
+        const toLabel = Admin.prettyStationLabel(dest);
+        const restoreZ = Admin._elevateModalForAdmin(modal);
+        const finish = () => { try { restoreZ(); } catch { /* ignore */ } };
+        const card = document.getElementById('notice-modal-card') || modal.firstElementChild;
+        if (card) {
+            card.classList.remove('border-red-500', 'border-yellow-500', 'border-blue-500', 'border-red-200', 'dark:border-red-900/50');
+            card.classList.add('border-blue-500');
+        }
+        const strip = document.getElementById('notice-modal-strip');
+        const signoffEl = document.getElementById('notice-modal-signoff');
+        const chipEl = document.getElementById('notice-modal-sev-chip');
+        const pinEl = document.getElementById('notice-modal-pin');
+        if (strip) strip.className = 'nt-alert-strip nt-alert-strip-info flex items-center justify-between gap-2 px-4 py-2 shrink-0 bg-blue-50 text-blue-800';
+        if (signoffEl) signoffEl.textContent = 'Trip planner';
+        if (chipEl) chipEl.textContent = 'Search';
+        if (pinEl) {
+            pinEl.classList.add('hidden');
+            pinEl.innerHTML = '';
+        }
+        const titleEl = document.getElementById('notice-modal-title');
+        if (titleEl) titleEl.textContent = fromLabel && toLabel ? `${fromLabel} to ${toLabel}` : 'Quoted trip';
+        const dayHtml = dayLabel
+            ? `<p class="nt-quoted-trip-day">${escapeHTML(dayLabel)}</p>`
+            : '';
+        const endsHtml = fromLabel && toLabel
+            ? `<p class="nt-quoted-trip-ends"><span>${escapeHTML(fromLabel)}</span><span class="nt-quoted-trip-to">to</span><span>${escapeHTML(toLabel)}</span></p>`
+            : `<p class="nt-quoted-trip-ends">${escapeHTML(String(fallbackText || 'Quoted trip'))}</p>`;
+        content.innerHTML = `
+            <div class="nt-quoted-trip">
+                <p class="nt-quoted-trip-kicker">Rebuilt from their reply</p>
+                ${endsHtml}
+                ${dayHtml}
+                <p class="nt-quoted-trip-note">The original search is not stored. Run it again in the trip planner.</p>
+            </div>`;
+        const timestamp = document.getElementById('notice-timestamp');
+        if (timestamp) timestamp.innerHTML = '';
+        modal.querySelectorAll('.nt-notice-actions, .nt-notice-admin').forEach((el) => el.remove());
+        const oldCloseBtn = document.getElementById('notice-modal-close-btn')
+            || modal.querySelector('button.bg-red-600, button.bg-blue-600, button.bg-yellow-600');
+        const actions = document.createElement('div');
+        actions.className = 'nt-notice-actions nt-quoted-trip-actions';
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'nt-quoted-trip-close';
+        closeBtn.textContent = 'Close';
+        const shut = () => {
+            finish();
+            if (typeof closeSmoothModal === 'function') closeSmoothModal('notice-modal', true);
+            else modal.classList.add('hidden');
+        };
+        closeBtn.onclick = shut;
+        actions.appendChild(closeBtn);
+        if (origin && dest) {
+            const runBtn = document.createElement('button');
+            runBtn.type = 'button';
+            runBtn.className = 'nt-quoted-trip-run';
+            runBtn.textContent = 'Run this trip';
+            runBtn.onclick = () => {
+                if (typeof triggerHaptic === 'function') triggerHaptic();
+                finish();
+                if (typeof window.runQuotedPlannerTrip === 'function') {
+                    window.runQuotedPlannerTrip(origin, dest, dayType, region);
+                    return;
+                }
+                shut();
+                if (typeof showToast === 'function') showToast('Trip planner is not ready yet.', 'info');
+            };
+            actions.appendChild(runBtn);
+        }
+        if (oldCloseBtn) {
+            oldCloseBtn.style.display = 'none';
+            oldCloseBtn.parentNode?.appendChild(actions);
+        } else {
+            content.parentNode?.appendChild(actions);
+        }
+        const topClose = document.getElementById('notice-modal-x');
+        if (topClose) topClose.onclick = (e) => { e.preventDefault(); e.stopPropagation(); shut(); };
+        openSmoothModal('notice-modal', null, { skipHash: true });
+    },
+
+    viewContextAlert: async (alertId, fallbackText, alertKind = '', tripRouteId = '') => {
+        const kind = String(alertKind || '').trim().toLowerCase();
+        const trip = Admin.quotedTripFromText(fallbackText);
+        if (trip || kind === 'planner') {
+            Admin.previewQuotedTrip(trip, fallbackText, tripRouteId);
+            return;
+        }
         const secret = await Admin.getAuthKey();
         if (!secret) return;
         
@@ -25379,9 +25543,11 @@ const Admin = {
         const postedStr = posted ? Admin.formatDate(posted) : '-';
         const archStr = item.archivedAt ? Admin.formatDate(item.archivedAt) : null;
         const reactHtml = Admin.alertReactionSummaryHtml(item);
-        const timestampHtml = `Posted: ${escapeHTML(postedStr)}${archStr ? `<br>Archived: ${escapeHTML(archStr)}` : ''}${reactHtml ? `<br>Reactions: ${reactHtml}` : ''}<br><span class="text-[10px]">ID: ${escapeHTML(String(item.id || '-'))}</span><br><span class="text-[10px]">Routes: ${escapeHTML(Admin.alertScopeLabel(item))}</span>`;
+        const timestampHtml = item.reconstructed
+            ? ''
+            : `Posted: ${escapeHTML(postedStr)}${archStr ? `<br>Archived: ${escapeHTML(archStr)}` : ''}${reactHtml ? `<br>Reactions: ${reactHtml}` : ''}<br><span class="text-[10px]">ID: ${escapeHTML(String(item.id || '-'))}</span><br><span class="text-[10px]">Routes: ${escapeHTML(Admin.alertScopeLabel(item))}</span>`;
         const prefixHtml = item.reconstructed
-            ? `<span class="inline-block bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200 px-2 py-0.5 rounded text-[10px] font-bold uppercase mb-2">Reconstructed from quote</span>`
+            ? `<p class="nt-recon-note">Rebuilt from the quote. The original notice is no longer on file.</p>`
             : item.archivedAt
             ? `<span class="inline-block bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300 px-2 py-0.5 rounded text-[10px] font-bold uppercase mb-2">Archived${item.archiveReason ? ` - ${escapeHTML(String(item.archiveReason))}` : ''}</span>`
             : '';
@@ -25425,7 +25591,7 @@ const Admin = {
         if (titleEl) titleEl.innerHTML = locationText;
         if (bodyEl) {
             const statusChip = item.reconstructed
-                ? `<span class="inline-block bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200 px-2 py-0.5 rounded text-[10px] font-bold uppercase mb-2">Reconstructed from quote</span>`
+                ? `<p class="nt-recon-note">Rebuilt from the quote. The original incident is no longer on file.</p>`
                 : item.archivedAt
                 ? `<span class="inline-block bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300 px-2 py-0.5 rounded text-[10px] font-bold uppercase mb-2">Archived${item.archiveReason ? ` - ${escapeHTML(String(item.archiveReason))}` : ''}</span>`
                 : '';
@@ -25445,9 +25611,13 @@ const Admin = {
             }
         }
         if (timeEl) {
-            const posted = item.postedAt ? Admin.formatDate(item.postedAt) : 'Recently';
-            const arch = item.archivedAt ? ` - Archived: ${Admin.formatDate(item.archivedAt)}` : '';
-            timeEl.textContent = `Posted: ${posted}${arch}`;
+            if (item.reconstructed) {
+                timeEl.textContent = '';
+            } else {
+                const posted = item.postedAt ? Admin.formatDate(item.postedAt) : 'Recently';
+                const arch = item.archivedAt ? ` - Archived: ${Admin.formatDate(item.archivedAt)}` : '';
+                timeEl.textContent = `Posted: ${posted}${arch}`;
+            }
         }
 
         const modalCard = document.getElementById('disruption-modal-card');
@@ -25467,7 +25637,7 @@ const Admin = {
                 <button type="button" id="admin-disr-preview-close" class="flex-1 bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 text-gray-800 dark:text-white font-bold py-3 rounded-xl shadow-sm transition-colors focus:outline-none text-sm">Close</button>
                 ${canRevive
                     ? `<button type="button" id="admin-disr-preview-revive" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl shadow-md transition-colors focus:outline-none text-sm">Revive</button>`
-                    : `<button type="button" id="admin-disr-preview-hint" class="flex-1 bg-gray-100 dark:bg-gray-700 text-gray-500 font-bold py-3 rounded-xl text-sm cursor-default">Incident Manager</button>`}`;
+                    : (item.reconstructed ? '' : `<button type="button" id="admin-disr-preview-hint" class="flex-1 bg-gray-100 dark:bg-gray-700 text-gray-500 font-bold py-3 rounded-xl text-sm cursor-default">Incident Manager</button>`)}`;
             actionsRow.querySelector('#admin-disr-preview-close')?.addEventListener('click', closePreview);
             actionsRow.querySelector('#admin-disr-preview-revive')?.addEventListener('click', () => {
                 closePreview();
@@ -28337,6 +28507,23 @@ const Admin = {
         delete body.dataset.fbLazy;
         if (typeof window.hydrateAlertPosterImages === 'function') window.hydrateAlertPosterImages(body);
         if (typeof window.hydrateLinkPreviews === 'function') window.hydrateLinkPreviews(body);
+        requestAnimationFrame(() => Admin.fitInboxRouteLabels(body));
+    },
+
+    fitInboxRouteLabels: (root) => {
+        const scope = root && root.querySelectorAll ? root : document.getElementById('feedback-panel');
+        if (!scope) return;
+        scope.querySelectorAll('.inbox-route-fit').forEach((el) => {
+            el.style.fontSize = '';
+            const box = el.clientWidth;
+            if (box < 8) return;
+            let size = 12;
+            el.style.fontSize = `${size}px`;
+            while (size > 9 && el.scrollWidth > box + 1) {
+                size -= 0.5;
+                el.style.fontSize = `${size}px`;
+            }
+        });
     },
 
     buildFeedbackThreadInnerHtml: (payload) => {
@@ -28559,7 +28746,7 @@ const Admin = {
                             return lines.join('\n').replace(/^\s+/, '');
                         };
                         // data-* only — never embed snippet in onclick (breaks on quotes/apostrophes)
-                        const waQuoteChip = ({ author, snippet, replyKey = '', alertId = '', alertFallback = '', alertKind = '', accent = 'blue' }) => {
+                        const waQuoteChip = ({ author, snippet, replyKey = '', alertId = '', alertFallback = '', alertKind = '', tripRoute = '', accent = 'blue' }) => {
                             const bar = accent === 'blue'
                                 ? 'border-blue-500 dark:border-blue-400'
                                 : 'border-gray-400 dark:border-gray-500';
@@ -28576,6 +28763,7 @@ const Admin = {
                                 `data-alert-id="${secureEscape(alertId || '')}"`,
                                 `data-alert-fallback="${secureEscape(alertFallback || '')}"`,
                                 `data-alert-kind="${secureEscape(alertKind || '')}"`,
+                                `data-trip-route="${secureEscape(tripRoute || '')}"`,
                                 `class="text-left -mx-1 mb-1.5 mt-1 w-full rounded-r-md bg-black/5 dark:bg-white/10 border-l-4 ${bar} py-1.5 px-2.5 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors focus:outline-none shadow-sm cursor-pointer"`,
                             ].join(' ');
                             return `<button ${attrs}>
@@ -28611,13 +28799,15 @@ const Admin = {
                             if (!snippet) snippet = toQuotePlain(bodyRest).slice(0, 240) || 'Quoted advisory';
                             bodyRest = stripDupQuoteFromBody(bodyRest, snippet);
                             snippet = (snippet || 'Quoted advisory').slice(0, 240);
+                            const quotedTrip = Admin.quotedTripFromText(snippet);
                             quoteBlockHtml = waQuoteChip({
-                                author: kind === 'disruption' ? 'Incident' : 'Advisory',
+                                author: quotedTrip ? 'Trip' : (kind === 'disruption' ? 'Incident' : 'Advisory'),
                                 snippet,
                                 replyKey: '',
-                                alertId,
+                                alertId: quotedTrip ? '' : alertId,
                                 alertFallback: snippet,
-                                alertKind: kind,
+                                alertKind: quotedTrip ? 'planner' : kind,
+                                tripRoute: item.routeId || '',
                                 accent: 'blue',
                             });
                             plainBody = bodyRest;
@@ -28688,16 +28878,18 @@ const Admin = {
                                     quoteSnippet = (quoteSnippet || 'Quoted message').slice(0, 240);
                                     bodyRest = stripDupQuoteFromBody(bodyRest, quoteSnippet);
                                     const alertIdMatch = rawQuoteContent.match(/Alert ID:\s*(\d+)/i);
-                                    const isAlertQuote = !!(alertIdMatch || item.quotedAlertId
+                                    const quotedTrip = Admin.quotedTripFromText(quoteSnippet) || Admin.quotedTripFromText(rawQuoteContent);
+                                    const isAlertQuote = !quotedTrip && !!(alertIdMatch || item.quotedAlertId
                                         || /Advisory|Line Severed|Expect Delays/i.test(rawQuoteContent)
                                         || item.type === 'thread_reply');
                                     quoteBlockHtml = waQuoteChip({
-                                        author: quoteAuthor,
+                                        author: quotedTrip ? 'Trip' : quoteAuthor,
                                         snippet: quoteSnippet,
                                         replyKey: '',
                                         alertId: isAlertQuote ? (alertIdMatch ? alertIdMatch[1] : (item.quotedAlertId || '')) : '',
-                                        alertFallback: isAlertQuote ? `${quoteAuthor}: ${quoteSnippet}` : quoteSnippet,
-                                        alertKind: item.quotedAlertKind || '',
+                                        alertFallback: quotedTrip ? quoteSnippet : (isAlertQuote ? `${quoteAuthor}: ${quoteSnippet}` : quoteSnippet),
+                                        alertKind: quotedTrip ? 'planner' : (item.quotedAlertKind || ''),
+                                        tripRoute: item.routeId || '',
                                         accent: 'blue',
                                     });
                                     plainBody = bodyRest;
@@ -28746,19 +28938,6 @@ const Admin = {
                         const attachmentHtml = `${commuterMedia.media || ''}${Admin.keptLinkCard(item)}`;
                         rawText = commuterMedia.body || '';
 
-                        // METADATA: Integrated Bubble Header
-                        let typeLabel = "General";
-                        let typeIconName = "message";
-                        if (item.type === 'schedule_error') { typeLabel = "Schedule Error"; typeIconName = "clock"; }
-                        else if (item.type === 'bug') { typeLabel = "App Bug"; typeIconName = "bug"; }
-                        else if (item.type === 'suggestion') { typeLabel = "Suggestion"; typeIconName = "lightbulb"; }
-
-                        // GUARDIAN UX FIX: Shortened "Commuter Reply" to "Reply:" to fit on 1 row
-                        const headerLabelText = isReply
-                            ? `${Admin.icon('reply', 'w-3 h-3')} Reply:`
-                            : `${Admin.icon(typeIconName, 'w-3 h-3')} ${typeLabel}`;
-                        let headerColorClass = isReply ? "text-blue-600 dark:text-blue-400" : "text-gray-500 dark:text-gray-400";
-
                         const verLabel = safeAppVersion.split(' - ')[0];
                         const commuterRouteLabel = Admin.inboxRouteLabel(item.routeId) || threadRouteLabel;
                         const stationLabel = String(item.station || '').trim();
@@ -28766,11 +28945,12 @@ const Admin = {
                         const stationChoice = (typeof window.stationChoiceLabel === 'function')
                             ? window.stationChoiceLabel(stationLabel, stationAuto)
                             : (stationLabel ? `${stationLabel} (${stationAuto ? 'Auto' : 'man'})` : '');
-                        const routeStationBits = [];
-                        if (commuterRouteLabel) routeStationBits.push(commuterRouteLabel);
-                        if (stationChoice) routeStationBits.push(stationChoice);
-                        const commuterRouteHtml = routeStationBits.length
-                            ? `<div class="inbox-bubble-route-row">${secureEscape(routeStationBits.join(' | '))}</div>`
+                        const headerRoute = commuterRouteLabel || stationChoice;
+                        const headerLabelHtml = headerRoute
+                            ? `<span class="inbox-route-fit">${secureEscape(headerRoute)}</span>`
+                            : '';
+                        const commuterRouteHtml = (commuterRouteLabel && stationChoice)
+                            ? `<div class="inbox-bubble-route-row">${secureEscape(stationChoice)}</div>`
                             : '';
                         const diag = item.diagnostics && typeof item.diagnostics === 'object' ? item.diagnostics : null;
                         const diagLine = (typeof window.formatFeedbackDiagLine === 'function')
@@ -28785,8 +28965,8 @@ const Admin = {
                             : `<span class="font-mono font-medium opacity-60 ml-2 shrink-0">${verLabel}</span>`;
                         const integratedHeaderHtml = `
                             <div class="inbox-bubble-name-row community-bubble-name-row">
-                                <span class="community-bubble-name whitespace-nowrap inline-flex items-center gap-1 ${headerColorClass} uppercase tracking-widest text-[10px]">${headerLabelText}</span>
                                 ${commuterVerBtn}
+                                ${headerLabelHtml}
                             </div>
                             ${commuterRouteHtml}
                         `;
