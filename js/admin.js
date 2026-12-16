@@ -17191,11 +17191,11 @@ const Admin = {
                     </div>
                 </div>
                 <div id="ut-pane-accounts" role="tabpanel" class="ut-pane">
-                    <div class="flex justify-end px-1 mb-2">
-                        <button type="button" id="ut-accounts-refresh" class="shrink-0 text-[11px] font-semibold text-blue-600 dark:text-blue-400 px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-800">Refresh</button>
-                    </div>
                     <div id="ut-accounts-banner" class="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-3 py-2.5 mb-2">
-                        <p class="text-[10px] font-black uppercase tracking-widest text-blue-600 dark:text-blue-300">Accounts</p>
+                        <div class="flex items-start justify-between gap-2">
+                            <p class="text-[10px] font-black uppercase tracking-widest text-blue-600 dark:text-blue-300 pt-1">Accounts</p>
+                            <button type="button" id="ut-accounts-refresh" class="shrink-0 text-[11px] font-semibold text-blue-700 dark:text-blue-100 px-2.5 py-1 rounded-lg bg-white/80 dark:bg-blue-900/70 border border-blue-200 dark:border-blue-600">Refresh</button>
+                        </div>
                         <p id="ut-accounts-count" class="text-2xl font-black text-blue-800 dark:text-blue-200 leading-none mt-0.5">—</p>
                         <p id="ut-accounts-count-sub" class="text-[10px] text-blue-700/80 dark:text-blue-300/80 mt-1">People who created an account. Guests stay off this list.</p>
                     </div>
@@ -17231,12 +17231,29 @@ const Admin = {
                             <select id="ut-accounts-route" class="col-span-2 h-10 px-2 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white outline-none">
                                 <option value="">All routes</option>
                             </select>
+                            <select id="ut-accounts-email" class="h-10 px-2 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white outline-none">
+                                <option value="">Email: any</option>
+                                <option value="yes">Has an email</option>
+                                <option value="no">No email</option>
+                            </select>
+                            <select id="ut-accounts-whatsapp" class="h-10 px-2 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white outline-none">
+                                <option value="">WhatsApp: any</option>
+                                <option value="yes">Has WhatsApp</option>
+                                <option value="no">No WhatsApp</option>
+                            </select>
+                            <select id="ut-accounts-trips" class="col-span-2 h-10 px-2 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white outline-none">
+                                <option value="">Trip plans: any</option>
+                                <option value="yes">Has trip plans</option>
+                                <option value="no">No trip plans</option>
+                            </select>
                             <select id="ut-accounts-sort" class="col-span-2 h-10 px-2 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white outline-none">
                                 <option value="joined-desc">Sort: Joined, newest</option>
                                 <option value="joined-asc">Sort: Joined, oldest</option>
                                 <option value="created-desc">Sort: Account created, newest</option>
                                 <option value="created-asc">Sort: Account created, oldest</option>
                                 <option value="name">Sort: Name</option>
+                                <option value="points-desc">Sort: Points, highest</option>
+                                <option value="points-asc">Sort: Points, lowest</option>
                             </select>
                         </div>
                     </div>
@@ -17247,7 +17264,7 @@ const Admin = {
                 <div id="ut-pane-lookup" role="tabpanel" class="ut-pane hidden">
                     <div class="ut-search-row">
                         <label for="ut-uid-input" class="sr-only">User ID or email</label>
-                        <input type="text" id="ut-uid-input" class="ut-search" placeholder="UID, device ID (usr_…), or email" />
+                        <input type="text" id="ut-uid-input" class="ut-search" placeholder="Name, email, UID, or device ID" />
                         <button type="button" id="ut-lookup-btn" class="ut-search-btn">Look up</button>
                     </div>
                     <div id="ut-result" class="text-left text-sm text-gray-500">Enter a UID to inspect.</div>
@@ -17348,11 +17365,11 @@ const Admin = {
             const open = bodyEl.classList.toggle('hidden') === false;
             chev?.classList.toggle('-rotate-90', !open);
         });
-        ['ut-accounts-q', 'ut-accounts-region', 'ut-accounts-provider', 'ut-accounts-route', 'ut-accounts-sort'].forEach((id) => {
+        ['ut-accounts-q', 'ut-accounts-region', 'ut-accounts-provider', 'ut-accounts-route', 'ut-accounts-email', 'ut-accounts-whatsapp', 'ut-accounts-trips', 'ut-accounts-sort'].forEach((id) => {
             document.getElementById(id)?.addEventListener('input', () => Admin.paintAccountDirectory());
             document.getElementById(id)?.addEventListener('change', () => Admin.paintAccountDirectory());
         });
-        ['ut-accounts-region', 'ut-accounts-provider', 'ut-accounts-route', 'ut-accounts-sort', 'shadow-ban-default-mode'].forEach((id) => {
+        ['ut-accounts-region', 'ut-accounts-provider', 'ut-accounts-route', 'ut-accounts-email', 'ut-accounts-whatsapp', 'ut-accounts-trips', 'ut-accounts-sort', 'shadow-ban-default-mode'].forEach((id) => {
             Admin.bindPremiumSelect(document.getElementById(id));
         });
         document.getElementById('ad-refresh-btn')?.addEventListener('click', () => Admin.fetchAccountDeletions());
@@ -17651,6 +17668,9 @@ const Admin = {
             const region = String(document.getElementById('ut-accounts-region')?.value || '');
             const provider = String(document.getElementById('ut-accounts-provider')?.value || '');
             const route = String(document.getElementById('ut-accounts-route')?.value || '');
+            const emailFilter = String(document.getElementById('ut-accounts-email')?.value || '');
+            const whatsappFilter = String(document.getElementById('ut-accounts-whatsapp')?.value || '');
+            const tripsFilter = String(document.getElementById('ut-accounts-trips')?.value || '');
             const routeSelect = document.getElementById('ut-accounts-route');
             const routeName = (id) => {
                 const known = (typeof ROUTES !== 'undefined' && ROUTES[id]) ? ROUTES[id] : null;
@@ -17681,17 +17701,35 @@ const Admin = {
                 if (provider === 'other' && knownProviders.has(String(row.provider || ''))) return false;
                 if (provider && provider !== 'other' && row.provider !== provider) return false;
                 if (route && row.lastRouteId !== route) return false;
+                const hasEmail = !!String(row.email || '').trim();
+                const hasWhatsApp = (row.phones || []).length > 0;
+                if (emailFilter === 'yes' && !hasEmail) return false;
+                if (emailFilter === 'no' && hasEmail) return false;
+                if (whatsappFilter === 'yes' && !hasWhatsApp) return false;
+                if (whatsappFilter === 'no' && hasWhatsApp) return false;
+                if (tripsFilter === 'yes' && !row.hasTrips) return false;
+                if (tripsFilter === 'no' && row.hasTrips) return false;
                 return true;
             });
+            const filtering = !!(q || (region && region !== '') || (provider && provider !== '') || route || emailFilter || whatsappFilter || tripsFilter);
+            const insightRows = filtering ? filtered : rows;
             const byNumber = (key, dir) => (a, b) => ((Number(a[key]) || 0) - (Number(b[key]) || 0)) * dir;
             if (sortKey === 'joined-asc') filtered.sort(byNumber('joinedAt', 1));
             else if (sortKey === 'created-desc') filtered.sort(byNumber('accountCreatedAt', -1));
             else if (sortKey === 'created-asc') filtered.sort(byNumber('accountCreatedAt', 1));
             else if (sortKey === 'name') filtered.sort((a, b) => String(a.displayName || '').localeCompare(String(b.displayName || '')));
+            else if (sortKey === 'points-desc' || sortKey === 'points-asc') {
+                const dir = sortKey === 'points-asc' ? 1 : -1;
+                filtered.sort((a, b) => {
+                    const diff = ((Number(a.points) || 0) - (Number(b.points) || 0)) * dir;
+                    if (diff) return diff;
+                    return String(a.displayName || '').localeCompare(String(b.displayName || ''));
+                });
+            }
             else filtered.sort(byNumber('joinedAt', -1));
             const tally = { GP: 0, WC: 0, KZN: 0, EC: 0, none: 0 };
             const signIn = { google: 0, email: 0, facebook: 0, apple: 0, other: 0 };
-            rows.forEach((row) => {
+            insightRows.forEach((row) => {
                 if (tally[row.region] != null && row.region) tally[row.region] += 1;
                 else tally.none += 1;
                 const key = row.provider === 'google.com' ? 'google'
@@ -17703,17 +17741,17 @@ const Admin = {
             });
             const countEl = document.getElementById('ut-accounts-count');
             const subEl = document.getElementById('ut-accounts-count-sub');
+            const directoryTotal = Number.isFinite(Admin._accountTotal) ? Admin._accountTotal : rows.length;
             if (countEl) {
-                const total = Number.isFinite(Admin._accountTotal) ? Admin._accountTotal : filtered.length;
-                countEl.textContent = rows.length ? String(total) : '0';
+                countEl.textContent = !rows.length ? '0' : String(filtering ? filtered.length : directoryTotal);
             }
             if (subEl) {
-                const total = Number.isFinite(Admin._accountTotal) ? Admin._accountTotal : rows.length;
+                const matches = filtered.length === 1 ? 'match' : 'matches';
                 subEl.textContent = !rows.length
                     ? 'People who created an account. Guests stay off this list.'
-                    : (filtered.length === rows.length
-                        ? `${total} account${total === 1 ? '' : 's'}`
-                        : `${filtered.length} of ${total} shown`);
+                    : (filtering
+                        ? `${filtered.length} ${matches} in ${directoryTotal} account${directoryTotal === 1 ? '' : 's'}`
+                        : `${directoryTotal} account${directoryTotal === 1 ? '' : 's'}`);
             }
             const regionsEl = document.getElementById('ut-accounts-regions');
             if (regionsEl) {
@@ -17940,21 +17978,36 @@ const Admin = {
             }
         };
 
+        Admin.trustQueryKey = (query) => {
+            const key = String(query || '').trim();
+            if (!key || key.length > 128) return '';
+            if (/[.#$[\]/\s@]/.test(key)) return '';
+            return key;
+        };
+
+        Admin.matchAccountQuery = (row, query) => {
+            const q = String(query || '').trim().toLowerCase();
+            if (!q || !row) return false;
+            const name = String(row.displayName || '').trim().toLowerCase();
+            const email = String(row.email || '').trim().toLowerCase();
+            return (name && name.includes(q)) || (email && email.includes(q));
+        };
+
         Admin.resolveTrustTarget = async (query) => {
             const q = String(query || '').trim();
             if (!q) return null;
             await Admin.ensureAliasesLoaded();
             const secret = await Admin.getAuthKey();
             const dynamicEndpoint = typeof DYNAMIC_BASE_URL !== 'undefined' ? DYNAMIC_BASE_URL : 'https://metrorail-next-train-default-rtdb.firebaseio.com/';
-            const auth = secret ? `?auth=${secret}` : '';
+            const auth = secret ? `?auth=${encodeURIComponent(secret)}` : '';
             let viaHint = '';
-            let resolvedQuery = q;
+            let aliasDevice = '';
             const needle = q.toLowerCase();
             const aliases = Admin.cachedAliases && typeof Admin.cachedAliases === 'object' ? Admin.cachedAliases : {};
             if (!q.includes('@')) {
                 for (const [did, alias] of Object.entries(aliases)) {
                     if (String(alias || '').trim().toLowerCase() === needle) {
-                        resolvedQuery = did;
+                        aliasDevice = did;
                         viaHint = 'alias';
                         break;
                     }
@@ -17965,6 +18018,48 @@ const Admin = {
                 const res = await fetch(`${dynamicEndpoint}${path}${auth}`);
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 return res.json();
+            };
+
+            const directoryRows = async () => {
+                const loaded = Array.isArray(Admin._accountRows) ? Admin._accountRows : [];
+                const total = Number(Admin._accountTotal);
+                if (loaded.length && Number.isFinite(total) && loaded.length >= total) return loaded;
+                if (Array.isArray(Admin._accountDirectoryIndex)) return Admin._accountDirectoryIndex;
+                const data = await fetchJson('account_directory.json');
+                const rows = Object.entries(data || {})
+                    .filter(([, row]) => row && typeof row === 'object')
+                    .map(([uid, row]) => ({
+                        uid,
+                        displayName: String(row.displayName || '').slice(0, 80),
+                        email: String(row.email || '').slice(0, 160),
+                        region: String(row.region || '').slice(0, 8),
+                        provider: String(row.provider || '').slice(0, 40),
+                        appVersion: String(row.appVersion || '').slice(0, 24),
+                    }));
+                Admin._accountDirectoryIndex = rows;
+                return rows;
+            };
+
+            const accountFromRow = async (row, via) => {
+                const uid = String(row?.uid || '');
+                if (!uid) return null;
+                let user = null;
+                try { user = await fetchJson(`users/${encodeURIComponent(uid)}.json`); } catch { user = null; }
+                if (user && typeof user === 'object') return { uid, user, via, deviceId: null };
+                return {
+                    uid,
+                    user: {
+                        displayName: row.displayName || '',
+                        email: row.email || '',
+                        provider: row.provider || '',
+                        region: row.region || '',
+                        appVersion: row.appVersion || '',
+                        flags: {},
+                        deviceIds: {},
+                    },
+                    via,
+                    deviceId: null,
+                };
             };
 
             const userFromDeletion = (tomb, id) => ({
@@ -17985,75 +18080,89 @@ const Admin = {
                 uid: tomb.uid || id,
             });
 
-            // 1) Direct users/{id}
-            let user = await fetchJson(`users/${encodeURIComponent(resolvedQuery)}.json`);
-            if (user) {
-                return { uid: resolvedQuery, user, via: viaHint || 'uid', deviceId: /^usr_/i.test(resolvedQuery) ? resolvedQuery : null };
+            const queryKey = Admin.trustQueryKey(q);
+            const looksLikeUid = /^[A-Za-z0-9_-]{20,128}$/.test(queryKey);
+            const looksLikeDevice = /^usr_/i.test(q);
+
+            // 1) Direct users/{id}. An email or a name is not a database key.
+            let user = null;
+            if (queryKey && (looksLikeUid || looksLikeDevice)) {
+                user = await fetchJson(`users/${encodeURIComponent(queryKey)}.json`);
             }
-            if (!resolvedQuery.includes('@') && !/^usr_/i.test(resolvedQuery)) {
+            if (user) {
+                return { uid: q, user, via: viaHint || 'uid', deviceId: looksLikeDevice ? q : null };
+            }
+            if (queryKey && looksLikeUid && !looksLikeDevice) {
                 let tomb = null;
-                try { tomb = await fetchJson(`account_deletions/${encodeURIComponent(resolvedQuery)}.json`); } catch { tomb = null; }
+                try { tomb = await fetchJson(`account_deletions/${encodeURIComponent(q)}.json`); } catch { tomb = null; }
                 if (tomb && typeof tomb === 'object' && (tomb.uid || tomb.email || tomb.displayName)) {
-                    return { uid: tomb.uid || resolvedQuery, user: userFromDeletion(tomb, resolvedQuery), via: 'deleted', deviceId: tomb.deviceId || null, deleted: true };
+                    return { uid: tomb.uid || q, user: userFromDeletion(tomb, q), via: 'deleted', deviceId: tomb.deviceId || null, deleted: true };
                 }
             }
 
             // 2) Device ID ? linked Firebase uid (devices/{deviceId}.uid)
-            const looksLikeDevice = /^usr_/i.test(resolvedQuery);
-            if (looksLikeDevice) {
-                const device = await fetchJson(`devices/${encodeURIComponent(resolvedQuery)}.json`);
+            const openDevice = async (deviceId) => {
+                const device = await fetchJson(`devices/${encodeURIComponent(deviceId)}.json`);
                 if (device?.uid) {
                     user = await fetchJson(`users/${encodeURIComponent(device.uid)}.json`);
                     if (user) {
-                        return { uid: device.uid, user, via: viaHint || 'device?uid', deviceId: resolvedQuery, device };
+                        return { uid: device.uid, user, via: viaHint || 'device?uid', deviceId, device };
                     }
                     let tomb = null;
                     try { tomb = await fetchJson(`account_deletions/${encodeURIComponent(device.uid)}.json`); } catch { tomb = null; }
                     if (tomb && typeof tomb === 'object') {
-                        return { uid: device.uid, user: userFromDeletion(tomb, device.uid), via: 'deleted', deviceId: resolvedQuery, device, deleted: true };
+                        return { uid: device.uid, user: userFromDeletion(tomb, device.uid), via: 'deleted', deviceId, device, deleted: true };
                     }
                 }
-                // Guest / pre-account: allow banning the device id itself
                 const deviceFlags = device?.flags || null;
                 return {
-                    uid: resolvedQuery,
+                    uid: deviceId,
                     user: {
                         displayName: device?.uid ? `Device linked to ${device.uid}` : 'Device (no account yet)',
                         email: null,
                         trustScore: 0,
                         flags: deviceFlags || { shadowBanned: false, shadowBannedUntil: 0, role: 'device' },
-                        deviceIds: { [resolvedQuery]: true },
+                        deviceIds: { [deviceId]: true },
                         _isDeviceStub: true,
                     },
                     via: viaHint || 'device',
-                    deviceId: resolvedQuery,
+                    deviceId,
                     device,
                 };
+            };
+            if (looksLikeDevice) return openDevice(q);
+
+            // 3) Name or email on the account directory. One read, then this phone keeps it.
+            if (!looksLikeDevice) {
+                const rows = await directoryRows();
+                const ranked = rows
+                    .filter((row) => Admin.matchAccountQuery(row, q))
+                    .map((row) => {
+                        const name = String(row.displayName || '').trim().toLowerCase();
+                        const email = String(row.email || '').trim().toLowerCase();
+                        const exact = email === needle ? 0 : (name === needle ? 1 : (name.startsWith(needle) ? 2 : 3));
+                        return { row, exact };
+                    })
+                    .sort((a, b) => a.exact - b.exact || String(a.row.displayName || '').localeCompare(String(b.row.displayName || '')));
+                if (ranked.length === 1) {
+                    const via = String(ranked[0].row.email || '').trim().toLowerCase() === needle ? 'email' : 'name';
+                    const opened = await accountFromRow(ranked[0].row, viaHint || via);
+                    if (opened) return opened;
+                }
+                if (ranked.length > 1) {
+                    return {
+                        matches: ranked.slice(0, 40).map(({ row }) => ({
+                            uid: row.uid,
+                            displayName: row.displayName || 'Passenger',
+                            email: row.email || '',
+                            region: row.region || '',
+                        })),
+                        matchCount: ranked.length,
+                    };
+                }
             }
 
-            // 3) Email lookup (for future accounts + any already-linked emails)
-            if (q.includes('@')) {
-                const users = await fetchJson('users.json');
-                if (users && typeof users === 'object') {
-                    const needle = q.toLowerCase();
-                    for (const [uid, u] of Object.entries(users)) {
-                        if (u && String(u.email || '').toLowerCase() === needle) {
-                            return { uid, user: u, via: 'email', deviceId: null };
-                        }
-                    }
-                }
-                let deletions = null;
-                try { deletions = await fetchJson('account_deletions.json'); } catch { deletions = null; }
-                if (deletions && typeof deletions === 'object') {
-                    const needleEmail = q.toLowerCase();
-                    for (const [uid, tomb] of Object.entries(deletions)) {
-                        if (tomb && String(tomb.email || '').toLowerCase() === needleEmail) {
-                            return { uid: tomb.uid || uid, user: userFromDeletion(tomb, uid), via: 'deleted', deviceId: tomb.deviceId || null, deleted: true };
-                        }
-                    }
-                }
-            }
-
+            if (aliasDevice) return openDevice(aliasDevice);
             return null;
         };
 
@@ -18068,8 +18177,29 @@ const Admin = {
             out.innerHTML = '<p class="animate-pulse text-gray-400">Loading...</p>';
             try {
                 const resolved = await Admin.resolveTrustTarget(query);
+                if (resolved?.matches) {
+                    const shown = resolved.matches;
+                    const extra = Number(resolved.matchCount) > shown.length ? ` Showing ${shown.length}.` : '';
+                    out.innerHTML = `<p class="text-xs text-gray-400 text-center py-2">${shown.length} account${shown.length === 1 ? '' : 's'} match.${extra}</p>`;
+                    shown.forEach((row) => {
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.className = 'admin-sheet-card ut-account-card w-full text-left';
+                        const name = Admin.commuterEsc(row.displayName || 'Passenger');
+                        const email = Admin.commuterEsc(row.email || 'No email');
+                        const region = Admin.commuterEsc(row.region || '');
+                        btn.innerHTML = `<span class="admin-sheet-card-title">${name}</span><span class="admin-sheet-card-body">${email}</span>${region ? `<span class="admin-sheet-card-meta">${region}</span>` : ''}`;
+                        btn.addEventListener('click', () => {
+                            const input = document.getElementById('ut-uid-input');
+                            if (input) input.value = row.uid;
+                            Admin.lookupUserTrust();
+                        });
+                        out.appendChild(btn);
+                    });
+                    return;
+                }
                 if (!resolved) {
-                    out.innerHTML = '<p class="text-red-500">Not found. Try a Firebase UID, device ID (<code class="font-mono">usr_…</code>), or account email.</p>';
+                    out.innerHTML = '<p class="text-red-500">No account matches that. Try a name, email, Firebase UID, or device ID (<code class="font-mono">usr_…</code>).</p>';
                     return;
                 }
                 const { uid, user, via, deviceId, device } = resolved;
