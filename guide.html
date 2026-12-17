@@ -569,6 +569,12 @@ const trackSeo = false;
       };
       var bootGa = function () {
         if (window.__ntGaBooted) return;
+        try {
+          if (new URLSearchParams(location.search).get('ga') === '0') {
+            window.__ntGaBooted = true;
+            return;
+          }
+        } catch (e) {}
         window.__ntGaBooted = true;
         var s = document.createElement('script');
         s.async = true;
