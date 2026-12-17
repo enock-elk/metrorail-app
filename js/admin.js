@@ -5954,6 +5954,16 @@ const Admin = {
             telBody.appendChild(exportBtn);
         }
 
+        const usersRefresh = document.getElementById('telemetry-users-refresh');
+        if (usersRefresh && usersRefresh.dataset.bound !== '1') {
+            usersRefresh.dataset.bound = '1';
+            usersRefresh.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                Admin.refreshTelemetry({ fresh: true });
+            });
+        }
+
         if (telPanel.dataset.adminLoaded === "true") {
             if (Admin.isAllowlistedAdmin(Admin.currentUser) && !Admin.telemetryInterval) {
                 Admin.telemetryInterval = setInterval(Admin.refreshTelemetry, 10000);
@@ -6225,7 +6235,21 @@ const Admin = {
         return svg;
     },
 
-    refreshTelemetry: async () => {
+    _paintTelemetryUsersUpdated: (data, fresh) => {
+        const el = document.getElementById('telemetry-users-updated');
+        if (!el) return;
+        let when = null;
+        if (data && data.generatedAt) {
+            const parsed = new Date(data.generatedAt);
+            if (!Number.isNaN(parsed.getTime())) when = parsed;
+        }
+        if (!when && fresh) when = new Date();
+        if (!when) return;
+        el.textContent = `Last updated ${when.toLocaleString('en-ZA', { timeZone: 'Africa/Johannesburg', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+    },
+
+    refreshTelemetry: async (opts) => {
+        const fresh = !!(opts && opts.fresh === true);
         const stat5m = document.getElementById('stat-5m');
         const stat30m = document.getElementById('stat-30m');
         const statToday = document.getElementById('stat-today');
@@ -6253,10 +6277,19 @@ const Admin = {
 
         const secret = await Admin.getAuthKey();
         if (!secret) return;
-        if (Admin._telemetryInFlight) return;
+        if (Admin._telemetryInFlight) {
+            if (fresh) Admin._telemetryFreshQueued = true;
+            return;
+        }
 
         const telemetryGen = (Admin._telemetryGen || 0) + 1;
         Admin._telemetryGen = telemetryGen;
+        const runQueuedTelemetryFresh = () => {
+            if (!Admin._telemetryFreshQueued || Admin._telemetryInFlight) return;
+            if (telemetryGen !== Admin._telemetryGen) return;
+            Admin._telemetryFreshQueued = false;
+            Admin.refreshTelemetry({ fresh: true });
+        };
         const paintTelemetryHeadlines = (data) => {
             if (!data) return;
             const set = (el, value) => {
@@ -6278,14 +6311,17 @@ const Admin = {
                 const t = (el?.textContent || '').trim();
                 return t === '--' || t === '' || t === 'Wait';
             };
-            if (cached && placeholder(statToday)) paintTelemetryHeadlines(cached);
+            if (cached && placeholder(statToday)) {
+                paintTelemetryHeadlines(cached);
+                Admin._paintTelemetryUsersUpdated(cached, false);
+            }
         } catch { /* keep the placeholders */ }
 
         // Soft loading pulse only while values are still placeholders
         [stat5m, stat30m, statToday, statWeekly, statMonthly, statAllTime, statErrors].forEach(el => {
             if (!el) return;
             const t = (el.textContent || '').trim();
-            if (t === '--' || t === '' || t === 'Wait') el.classList.add('animate-pulse');
+            if (fresh || t === '--' || t === '' || t === 'Wait') el.classList.add('animate-pulse');
         });
 
         const CLOUDFLARE_WORKER_URL = 'https://nexttrain-telemetry.enock.workers.dev/';
@@ -6305,16 +6341,26 @@ const Admin = {
             const fetchUrl = new URL(CLOUDFLARE_WORKER_URL);
             fetchUrl.searchParams.set('weeksAgo', Admin.telemetryWeeksAgo); // Acts as 'daysAgo' for INTRADAY
             fetchUrl.searchParams.set('range', Admin.telemetryRange || 'INTRADAY');
+            if (fresh) fetchUrl.searchParams.set('fresh', '1');
 
             const res = await window.guardianFetch(fetchUrl.toString(), {
                 headers: { 'Authorization': `Bearer ${secret}` }
             }, 28000);
             Admin._telemetryInFlight = false;
-            if (telemetryGen !== Admin._telemetryGen) return;
+            if (telemetryGen !== Admin._telemetryGen) {
+                runQueuedTelemetryFresh();
+                return;
+            }
             
             if (res.ok) {
                 const data = await res.json();
-                if (telemetryGen !== Admin._telemetryGen) return;
+                if (telemetryGen !== Admin._telemetryGen) {
+                    runQueuedTelemetryFresh();
+                    return;
+                }
+                if (fresh && String(res.headers.get('X-Cache-Status') || '') !== 'HIT' && !data.generatedAt) {
+                    data.generatedAt = new Date().toISOString();
+                }
                 const gaKeys = ['active5m', 'active30m', 'todayUsers', 'wauUsers', 'mauUsers', 'allTimeUsers'];
                 const headlinesBlank = gaKeys.every((key) => data[key] === '--' || data[key] == null || data[key] === '');
                 if (headlinesBlank) {
@@ -6326,6 +6372,7 @@ const Admin = {
                         if (el) el.classList.remove('animate-pulse');
                     });
                     if (typeof hideToastIfMessage === 'function') hideToastIfMessage(Admin._telemetryLoadToast);
+                    runQueuedTelemetryFresh();
                     return;
                 }
                 const gaErr = gaKeys.filter((key) => data[key] === 'ERR');
@@ -6344,6 +6391,7 @@ const Admin = {
                             mauUsers: data.mauUsers,
                             allTimeUsers: data.allTimeUsers,
                             todayErrors: data.todayErrors,
+                            generatedAt: data.generatedAt,
                         }));
                     } catch { /* storage quota */ }
                 }
@@ -6354,6 +6402,11 @@ const Admin = {
                     gaDetail.textContent = detail;
                     gaDetail.classList.toggle('hidden', !detail);
                 }
+                if (telemetryGen !== Admin._telemetryGen) {
+                    runQueuedTelemetryFresh();
+                    return;
+                }
+                Admin._paintTelemetryUsersUpdated(data, false);
                 if(stat5m) stat5m.textContent = data.active5m !== undefined ? Admin.formatNumber(data.active5m) : '--';
                 if(stat30m) stat30m.textContent = data.active30m !== undefined ? Admin.formatNumber(data.active30m) : '--';
                 if(statToday) statToday.textContent = data.todayUsers !== undefined ? Admin.formatNumber(data.todayUsers) : '--';
@@ -6680,7 +6733,10 @@ const Admin = {
                     if (api && span) {
                         try {
                             const daily = await Admin._loadAdDaily(span.start, span.end);
-                            if (telemetryGen !== Admin._telemetryGen) return;
+                            if (telemetryGen !== Admin._telemetryGen) {
+                                runQueuedTelemetryFresh();
+                                return;
+                            }
                             Admin._lastAdWindow = daily;
                             overlayCounts = api.alignAdSeries(labelsArray, Admin.telemetryRange, daily.map);
                         } catch {
@@ -6725,6 +6781,7 @@ const Admin = {
                 if (typeof hideToastIfMessage === 'function') hideToastIfMessage(Admin._telemetryLoadToast);
             } else {
                 if (res.status === 401 || res.status === 403) {
+                    Admin._telemetryFreshQueued = false;
                     Admin.stopTelemetryPolling('Worker returned status: ' + res.status);
                     return;
                 }
@@ -6745,7 +6802,10 @@ const Admin = {
                 };
             }
             
-            if (telemetryGen !== Admin._telemetryGen) return;
+            if (telemetryGen !== Admin._telemetryGen) {
+                runQueuedTelemetryFresh();
+                return;
+            }
             const markStopped = (el) => {
                 if (!el) return;
                 const t = (el.textContent || '').trim();
@@ -6761,6 +6821,7 @@ const Admin = {
                 if(el) el.classList.remove('animate-pulse');
             });
         }
+        runQueuedTelemetryFresh();
     },
 
     _telemetryExportFrame: (widthPx, { title = '', subtitle = '' } = {}) => {
@@ -7623,7 +7684,7 @@ const Admin = {
                     <select id="sim-pipeline-override" class="w-full h-10 px-3 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-white text-xs focus:ring-2 focus:ring-blue-500 outline-none">
                         <option value="AUTO">AUTO (Default Waterfall)</option>
                         <option value="CLOUDFLARE">Force Edge Cache (Cloudflare)</option>
-                        <option value="GITHUB">Force CDN (GitHub)</option>
+                        <option value="GITHUB">Force live site</option>
                         <option value="FIREBASE">Force Direct (Firebase)</option>
                     </select>
                 </div>
@@ -30438,7 +30499,7 @@ const Admin = {
                             <select id="deepscan-source-select" class="w-full h-10 px-3 rounded-lg bg-white dark:bg-gray-800 border border-blue-200 dark:border-blue-800/50 text-gray-900 dark:text-white text-xs focus:ring-2 focus:ring-blue-500 outline-none shadow-sm">
                                 <option value="RAM">RAM (Current Active Cache)</option>
                                 <option value="CLOUDFLARE">Cloudflare Edge Cache</option>
-                                <option value="GITHUB">GitHub CDN</option>
+                                <option value="GITHUB">Live site</option>
                                 <option value="FIREBASE">Firebase Live RTDB</option>
                             </select>
                         </div>
@@ -30477,7 +30538,7 @@ const Admin = {
                                 <option value="RAM">RAM (Current Active Cache)</option>
                                 <option value="FIREBASE" selected>Firebase Live RTDB</option>
                                 <option value="CLOUDFLARE">Cloudflare Edge Cache</option>
-                                <option value="GITHUB">GitHub CDN</option>
+                                <option value="GITHUB">Live site</option>
                             </select>
                         </div>
 
@@ -30535,7 +30596,7 @@ const Admin = {
                             <select id="sched-qa-source" class="w-full h-10 px-2 rounded-lg bg-white dark:bg-gray-800 border border-violet-200 dark:border-violet-800/50 text-xs text-gray-900 dark:text-white focus:ring-2 focus:ring-violet-500 outline-none">
                                 <option value="FIREBASE" selected>Firebase</option>
                                 <option value="CLOUDFLARE">Cloudflare</option>
-                                <option value="GITHUB">GitHub CDN</option>
+                                <option value="GITHUB">Live site</option>
                                 <option value="RAM">RAM cache</option>
                             </select>
                         </div>
@@ -30971,7 +31032,7 @@ const Admin = {
             const dbPath = paths[targetRegion];
             let fetchUrl = '';
             if (scanSource === 'GITHUB') {
-                fetchUrl = `https://cdn.jsdelivr.net/gh/enock-elk/next-train-astro@main/public/data/${dbPath}?t=${Date.now()}`;
+                fetchUrl = `https://nexttrain.co.za/data/${dbPath}?t=${Date.now()}`;
             } else if (scanSource === 'FIREBASE') {
                 fetchUrl = `https://metrorail-next-train-default-rtdb.firebaseio.com/${dbPath}?t=${Date.now()}`;
             } else {
@@ -31452,7 +31513,7 @@ const Admin = {
                 };
 
                 // Astro: probe app-version.json (SPA used js/config.js APP_VERSION scrape).
-                // Cloudflare column = production CDN host; GitHub = jsDelivr next-train-astro dump.
+                // Cloudflare column = cache edge. Live site = nexttrain.co.za/data.
                 const pipelines = [
                     {
                         name: 'Cloudflare Edge',
@@ -31461,9 +31522,9 @@ const Admin = {
                         expectApp: true
                     },
                     {
-                        name: 'GitHub CDN',
-                        configUrl: 'https://cdn.jsdelivr.net/gh/enock-elk/next-train-astro@main/public/app-version.json',
-                        dbUrl: `https://cdn.jsdelivr.net/gh/enock-elk/next-train-astro@main/public/data/${getRegionDbPath('GITHUB')}`,
+                        name: 'Live site',
+                        configUrl: 'https://nexttrain.co.za/app-version.json',
+                        dbUrl: `https://nexttrain.co.za/data/${getRegionDbPath('GITHUB')}`,
                         expectApp: true
                     },
                     {
@@ -31638,8 +31699,8 @@ const Admin = {
                     const dbPath = getRegionDbPath(scanSource);
 
                     if (scanSource === 'GITHUB') {
-                        fetchUrl = `https://cdn.jsdelivr.net/gh/enock-elk/next-train-astro@main/public/data/${dbPath}?t=${Date.now()}`;
-                        loadingMsg = 'Downloading GitHub CDN payload...';
+                        fetchUrl = `https://nexttrain.co.za/data/${dbPath}?t=${Date.now()}`;
+                        loadingMsg = 'Downloading the live timetable...';
                     } else if (scanSource === 'FIREBASE') {
                         fetchUrl = `https://metrorail-next-train-default-rtdb.firebaseio.com/${dbPath}?t=${Date.now()}`;
                         loadingMsg = 'Downloading Firebase Live payload...';
@@ -31945,7 +32006,7 @@ const Admin = {
             const dbPath = paths[targetRegion];
             let fetchUrl = '';
             if (scanSource === 'GITHUB') {
-                fetchUrl = `https://cdn.jsdelivr.net/gh/enock-elk/next-train-astro@main/public/data/${dbPath}?t=${Date.now()}`;
+                fetchUrl = `https://nexttrain.co.za/data/${dbPath}?t=${Date.now()}`;
             } else if (scanSource === 'FIREBASE') {
                 fetchUrl = `https://metrorail-next-train-default-rtdb.firebaseio.com/${dbPath}?t=${Date.now()}`;
             } else {
