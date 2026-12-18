@@ -7725,6 +7725,7 @@ const Admin = {
         runAdminSetup('routeSheets', () => Admin.setupRouteSheetManager());
         runAdminSetup('pushNotifications', () => Admin.setupPushNotificationsManager());
         runAdminSetup('diagnostics', () => Admin.setupDiagnosticsManager());
+        runAdminSetup('securityWatch', () => Admin.watchSecurityEvents());
         runAdminSetup('scheduleQa', () => Admin.setupScheduleQaManager());
         runAdminSetup('roadmap', () => Admin.setupRoadmapManager());
 
@@ -30546,6 +30547,98 @@ const Admin = {
         });
     },
 
+    watchSecurityEvents: () => {
+        if (Admin._securityWatchArmed) return;
+        Admin._securityWatchArmed = true;
+        const suspicious = (payload) => payload?.dev?.status === 'watch'
+            || payload?.sheets?.status === 'watch'
+            || payload?.schedules?.status === 'watch'
+            || payload?.probes?.status === 'watch';
+        const fingerprint = (payload) => [
+            payload?.dev?.status || '',
+            payload?.sheets?.status || '',
+            payload?.schedules?.status || '',
+            payload?.probes?.status || '',
+            Array.isArray(payload?.dev?.refused) ? payload.dev.refused.length : 0,
+            Array.isArray(payload?.sheets?.watch) ? payload.sheets.watch.length : 0,
+            Array.isArray(payload?.schedules?.watch) ? payload.schedules.watch.length : 0,
+        ].join(':');
+        const openSecurity = () => {
+            const diagBody = document.getElementById('diag-body');
+            if (diagBody?.classList.contains('hidden')) {
+                document.getElementById('diag-header-btn')?.click();
+            }
+            const abuseBody = document.getElementById('abuse-body');
+            if (abuseBody?.classList.contains('hidden')) {
+                document.getElementById('abuse-header-btn')?.click();
+            }
+            document.getElementById('abuse-header-btn')?.scrollIntoView({ block: 'center' });
+        };
+        const showModal = () => new Promise((resolve) => {
+            const modalId = 'admin-security-watch';
+            let modal = document.getElementById(modalId);
+            if (!modal) {
+                modal = document.createElement('div');
+                modal.id = modalId;
+                modal.className = 'fixed inset-0 bg-black/80 z-[200] hidden flex items-center justify-center p-4 backdrop-blur-sm';
+                document.body.appendChild(modal);
+            }
+            modal.innerHTML = `
+                <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-sm p-6 border border-gray-200 dark:border-gray-700">
+                    <div class="text-center">
+                        <div class="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-amber-100 dark:bg-amber-900/30 mb-4">
+                            <svg class="h-6 w-6 text-amber-700 dark:text-amber-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3l7 4v5c0 4.2-2.8 7.4-7 8.5C7.8 19.4 5 16.2 5 12V7l7-4z"></path></svg>
+                        </div>
+                        <h3 class="text-lg font-black text-gray-900 dark:text-white mb-2 tracking-tight">Check Security</h3>
+                        <p class="text-sm text-gray-500 dark:text-gray-400 mb-2 leading-relaxed">Something suspicious showed up. Open Security for the details.</p>
+                        <div class="flex space-x-3 mt-6">
+                            <button type="button" id="asw-cancel" class="flex-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200 font-bold py-3 px-4 rounded-xl text-sm">Cancel</button>
+                            <button type="button" id="asw-open" class="flex-1 bg-amber-600 text-white font-bold py-3 px-4 rounded-xl text-sm">Open Security</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            modal.classList.remove('hidden');
+            const done = (open) => {
+                modal.classList.add('hidden');
+                resolve(open);
+            };
+            document.getElementById('asw-cancel').onclick = () => done(false);
+            document.getElementById('asw-open').onclick = () => done(true);
+        });
+        const check = async () => {
+            try {
+                const secret = await Admin.getAuthKey();
+                if (!secret) return false;
+                const res = await fetch('https://nexttrain-telemetry.enock.workers.dev/admin/abuse-summary', {
+                    headers: { Authorization: `Bearer ${secret}` },
+                });
+                const payload = await res.json().catch(() => null);
+                if (!res.ok || !payload || payload.ready === false) {
+                    console.warn('Security could not be checked.');
+                    return true;
+                }
+                if (!suspicious(payload)) return true;
+                const mark = fingerprint(payload);
+                let seen = '';
+                try { seen = sessionStorage.getItem('nt_security_watch_seen') || ''; } catch { seen = ''; }
+                if (seen === mark) return true;
+                try { sessionStorage.setItem('nt_security_watch_seen', mark); } catch { /* the modal can show again */ }
+                console.warn('Security needs a look. Open Security for the details.');
+                const open = await showModal();
+                if (open) openSecurity();
+                return true;
+            } catch {
+                console.warn('Security could not be checked.');
+                return true;
+            }
+        };
+        check().then((ready) => {
+            if (!ready) setTimeout(() => { check(); }, 8000);
+        });
+        Admin._securityWatchTimer = setInterval(() => { check(); }, 30 * 60 * 1000);
+    },
+
     setupDiagnosticsManager: () => {
         const alertPanel = document.getElementById('alert-panel');
         if (!alertPanel || !alertPanel.parentNode) return;
@@ -30602,7 +30695,7 @@ const Admin = {
                         <svg id="abuse-chevron" class="w-4 h-4 transform transition-transform -rotate-90" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
                     </button>
                     <div id="abuse-body" class="p-3 hidden">
-                        <div id="abuse-lines" class="space-y-2 text-[11px] leading-snug text-slate-700 dark:text-slate-300">Open to load the last 24 hours.</div>
+                        <div id="abuse-lines" class="space-y-2 text-[11px] leading-snug text-slate-700 dark:text-slate-300">Open to load the last 3 days.</div>
                     </div>
                 </div>
                 
@@ -31575,7 +31668,16 @@ const Admin = {
                 return `${abuseEsc(row.email)} ${Number(row.count || 1)} time${Number(row.count) === 1 ? '' : 's'}${when ? `, last ${abuseEsc(when)}` : ''}`;
             }).join('. ');
             const sheetWatch = Array.isArray(sheets.watch) ? sheets.watch : [];
-            const sheetText = sheetWatch.map((row) => `${abuseEsc(row.country || 'unknown')} · ${abuseEsc(row.net)} · ${Number(row.files || 0)} files · ${Number(row.requests || 0)} requests`).join('. ');
+            const sheetText = sheetWatch.map((row) => {
+                const bits = [`${abuseEsc(row.country || 'unknown')} · ${abuseEsc(row.net)}`];
+                if (Number(row.repeats) >= 6) bits.push(`${Number(row.repeats)} of one image`);
+                if (Number(row.corridorFiles) >= 4) bits.push(`${Number(row.corridorFiles)} images of one route`);
+                bits.push(`${Number(row.files || 0)} files · ${Number(row.requests || 0)} requests`);
+                return bits.join(' · ');
+            }).join('. ');
+            const probes = payload?.probes || {};
+            const probeCount = (slot) => Number(slot?.total || 0);
+            const probeText = `${probeCount(probes.purge)} purge guesses. ${probeCount(probes.operator)} operator checks refused. ${probeCount(probes.tracks)} map files refused.`;
             const scheduleWatch = Array.isArray(schedules.watch) ? schedules.watch : [];
             const scheduleText = scheduleWatch.map((row) => `${abuseEsc(row.country || 'unknown')} · ${abuseEsc(row.net)} · ${Number(row.count || 0)} reads in one hour`).join('. ');
             const blockedWatch = Array.isArray(schedules.blockedWatch) ? schedules.blockedWatch : [];
@@ -31587,6 +31689,7 @@ const Admin = {
                 ${note}
                 ${line('Dev panel.', dev.status, `${Number(dev.attempts || 0)} checks did not open Dev Hub.${refusedText ? ` ${refusedText}.` : ''}`)}
                 ${line('Printed sheets.', sheets.status, `${Number(sheets.total || 0)} views.${sheetText ? ` ${sheetText}.` : ''}`)}
+                ${line('Locks.', probes.status, probeText)}
                 ${line('Live times.', schedules.status, `${Number(schedules.total || 0)} reads. ${Number(schedules.blocked || 0)} blocked.${scheduleText ? ` ${scheduleText}.` : ''}${blockedText ? ` ${blockedText}.` : ''}`)}
                 <p class="text-[10px] text-slate-500 dark:text-slate-400">${abuseEsc(payload?.unseen || '')}</p>
             `;
@@ -31594,7 +31697,7 @@ const Admin = {
         const loadAbuse = async () => {
             if (abuseLoading || !abuseLines) return;
             abuseLoading = true;
-            abuseLines.textContent = 'Loading the last 24 hours.';
+            abuseLines.textContent = 'Loading the last 3 days.';
             try {
                 const secret = await Admin.getAuthKey();
                 if (!secret) {

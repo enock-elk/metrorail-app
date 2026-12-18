@@ -306,14 +306,16 @@
         text = text.replace(/\b(?:schedules|exclusions|disruptions|feedback|inbox)\/[^\s"'<>]*/gi, function (match) { return plainJob(match, 'database'); });
         text = text.replace(/\bposts\/cp_[A-Za-z0-9_]+/g, 'community room');
         text = text.replace(/\.json\b/gi, '');
-        return text;
+        text = text.replace(/\n?\s*at\s+\S+[^\n]*/g, '');
+        text = text.replace(/\b[\w./-]+\.(?:js|mjs|ts|astro):\d+(?::\d+)?/g, '');
+        return text.replace(/[ \t]+\n/g, '\n').trim();
       } catch (e) {
         return 'log redacted';
       }
     }
     function textFromArgs(args) {
       return scrubLog(Array.prototype.map.call(args, function (a) {
-        if (a instanceof Error) return a.message + ' ' + (a.stack || '');
+        if (a instanceof Error) return a.message || 'A part of the app failed.';
         try { return typeof a === 'object' ? JSON.stringify(a) : String(a); }
         catch (e) { return String(a); }
       }).join(' '));
@@ -720,4 +722,4 @@ or email <a href="mailto:admin@nexttrain.co.za" rel="nofollow">admin@nexttrain.c
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ntFitJhbLabels);
       else ntFitJhbLabels();
       window.addEventListener('resize', ntFitJhbLabels);
-    </script> <script type="module" src="/_astro/ContentLayout.astro_astro_type_script_index_0_lang.B9wa0TSR.js"></script> </body> </html> <script type="module" src="/_astro/auth-action.astro_astro_type_script_index_0_lang.BTk3mkPr.js"></script>
+    </script> <script type="module" src="/_astro/ContentLayout.astro_astro_type_script_index_0_lang.B9wa0TSR.js"></script> </body> </html> <script type="module" src="/_astro/auth-action.astro_astro_type_script_index_0_lang.BJ8gavaY.js"></script>
