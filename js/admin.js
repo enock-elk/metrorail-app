@@ -2745,7 +2745,7 @@ const Admin = {
             if (media && laid.imageUrls.length) {
                 media = media.replace(
                     /class="[^"]*"(\s+data-alert-media)/,
-                    `class="community-msg-images${laid.imageUrls.length === 1 ? ' is-single' : ''}"$1`
+                    `class="community-msg-images${laid.imageUrls.length === 1 ? ' is-single' : laid.imageUrls.length === 2 ? ' is-pair' : laid.imageUrls.length > 2 ? ' is-many' : ''}"$1`
                 );
             }
             return { body: laid.body || '', media, urls: laid.imageUrls, imageCount: laid.imageUrls.length };
@@ -2786,7 +2786,7 @@ const Admin = {
         if (media && images.length) {
             media = media.replace(
                 /class="[^"]*"(\s+data-alert-media)/,
-                `class="community-msg-images${images.length === 1 ? ' is-single' : ''}"$1`
+                `class="community-msg-images${images.length === 1 ? ' is-single' : images.length === 2 ? ' is-pair' : images.length > 2 ? ' is-many' : ''}"$1`
             );
         }
         return { body: hoisted.body || '', media, urls: images, imageCount: images.length };
@@ -2999,6 +2999,116 @@ const Admin = {
         const c = Number(n) || 0;
         if (c <= 0) return '';
         return c > 99 ? '99+' : String(c);
+    },
+
+    panelViewKey: 'nt_admin_panel_view',
+
+    readAdminPanelView: () => {
+        try { return localStorage.getItem(Admin.panelViewKey) === 'grid' ? 'grid' : 'list'; } catch { return 'list'; }
+    },
+
+    panelViewBarHtml: (panel) => `
+        <div class="admin-panel-view-bar admin-panel-keep">
+            <button type="button" class="admin-panel-back hidden" data-admin-panel-back="${panel}">Back</button>
+            <button type="button" class="admin-panel-view-toggle" data-admin-panel-view="${panel}" aria-label="Switch list and grid"></button>
+        </div>`,
+
+    paintAdminPanelViewToggle: (btn, view) => {
+        if (!btn) return;
+        const grid = view === 'grid';
+        btn.setAttribute('aria-pressed', grid ? 'true' : 'false');
+        btn.title = grid ? 'Grid view - tap for list' : 'List view - tap for grid';
+        btn.innerHTML = grid
+            ? `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path></svg>`
+            : `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path></svg>`;
+    },
+
+    applyAdminPanelView: () => {
+        const view = Admin.readAdminPanelView();
+        ['diag-body', 'maint-body'].forEach((id) => {
+            const body = document.getElementById(id);
+            if (!body) return;
+            if (!body.querySelector('.admin-panel-view-bar')) {
+                body.insertAdjacentHTML('afterbegin', Admin.panelViewBarHtml(id));
+            }
+            body.classList.toggle('is-grid', view === 'grid');
+            if (view !== 'grid') Admin.closeAdminPanelDrill(body);
+            Admin.paintAdminPanelViewToggle(body.querySelector('[data-admin-panel-view]'), view);
+            Admin.bindAdminPanelGrid(body);
+        });
+    },
+
+    closeAdminPanelDrill: (body) => {
+        if (!body) return;
+        body.classList.remove('is-drilled');
+        body.querySelectorAll('.admin-panel-away').forEach((el) => el.classList.remove('admin-panel-away'));
+        body.querySelector('.admin-panel-back')?.classList.add('hidden');
+    },
+
+    bindAdminPanelGrid: (body) => {
+        if (!body || body.dataset.panelViewBound === '1') return;
+        body.dataset.panelViewBound = '1';
+        body.addEventListener('click', (event) => {
+            const toggle = event.target?.closest?.('[data-admin-panel-view]');
+            if (toggle && body.contains(toggle)) {
+                event.preventDefault();
+                event.stopPropagation();
+                const next = Admin.readAdminPanelView() === 'grid' ? 'list' : 'grid';
+                Admin.saveAdminPanelView(next);
+                return;
+            }
+            const back = event.target?.closest?.('[data-admin-panel-back]');
+            if (back && body.contains(back)) {
+                event.preventDefault();
+                event.stopPropagation();
+                Admin.closeAdminPanelDrill(body);
+                return;
+            }
+            if (!body.classList.contains('is-grid') || body.classList.contains('is-drilled')) return;
+            const header = event.target?.closest?.('button');
+            if (!header || !body.contains(header) || header.closest('.admin-panel-view-bar')) return;
+            const section = header.parentElement;
+            if (!section || section.parentElement !== body || section.classList.contains('admin-panel-keep')) return;
+            event.preventDefault();
+            event.stopPropagation();
+            body.classList.add('is-drilled');
+            [...body.children].forEach((child) => {
+                if (child === section || child.classList.contains('admin-panel-keep')) return;
+                child.classList.add('admin-panel-away');
+            });
+            const panelBody = [...section.children].find((child) => child !== header && child.tagName !== 'BUTTON');
+            panelBody?.classList.remove('hidden');
+            section.querySelector('[id$="-chevron"]')?.classList.remove('-rotate-90');
+            body.querySelector('.admin-panel-back')?.classList.remove('hidden');
+        }, true);
+    },
+
+    loadAdminPanelView: async () => {
+        const uid = window.firebaseAuth?.currentUser?.uid;
+        if (uid && window.firebaseDb && window.firebaseDbGet && window.firebaseDbRef) {
+            try {
+                const snap = await window.firebaseDbGet(window.firebaseDbRef(window.firebaseDb, `users/${uid}/prefs/adminPanelView`));
+                const value = typeof snap?.val === 'function' ? snap.val() : snap;
+                if (value === 'grid' || value === 'list') {
+                    try { localStorage.setItem(Admin.panelViewKey, value); } catch { /* the local copy is enough */ }
+                }
+            } catch { /* the last choice on this phone still applies */ }
+        }
+        Admin.applyAdminPanelView();
+    },
+
+    saveAdminPanelView: async (view) => {
+        const next = view === 'grid' ? 'grid' : 'list';
+        try { localStorage.setItem(Admin.panelViewKey, next); } catch { /* the profile write can still land */ }
+        Admin.applyAdminPanelView();
+        const uid = window.firebaseAuth?.currentUser?.uid;
+        if (!uid || !window.firebaseDb || !window.firebaseDbUpdate || !window.firebaseDbRef) return;
+        try {
+            await window.firebaseDbUpdate(
+                window.firebaseDbRef(window.firebaseDb, `users/${uid}/prefs`),
+                { adminPanelView: next, updatedAt: Date.now() },
+            );
+        } catch { /* this phone still keeps the choice */ }
     },
 
     /** Keep the column-cycle button icon in sync with Admin.gridCols. */
@@ -7527,6 +7637,7 @@ const Admin = {
     // --- 1. INITIALIZATION ---
     init: () => {
         Admin.faceDevDates();
+        Admin.loadAdminPanelView();
         // GUARDIAN FIX: Uncouple UI bindings from Firebase to survive offline/cached race conditions
         if (!Admin._coreEventsBound) {
             Admin.setupLoginAccess();
@@ -7668,6 +7779,7 @@ const Admin = {
             window.__ntPaintUnlockLeft?.(0);
 
                 if (Admin.isAllowlistedAdmin(Admin.currentUser) || window.isSimMode) {
+                    if (typeof showToast === 'function') showToast('Opening Dev Hub', 'info', 12000, '', { persist: true, refresh: true, force: true });
                     if (devModal) {
                         // GUARDIAN FIX: Route-aware modal opening prevents router bleed on back-button
                         if (location.hash !== '#dev') history.pushState({ modal: 'dev' }, '', '#dev');
@@ -7677,6 +7789,7 @@ const Admin = {
                         Admin.renderAdminModules();
                         Admin.initAutoSim();
                     }
+                    if (typeof hideToastIfMessage === 'function') hideToastIfMessage('Opening Dev Hub');
                     if (typeof showToast === 'function') showToast("Developer Session Active", "info");
                 } else if (typeof window.ntOpenOperatorSignIn === 'function') {
                     // Five taps only. The bridge checks the signed-in account
@@ -16835,15 +16948,23 @@ const Admin = {
         const body = [
             hello,
             '',
-            'We received your request to delete your Next Train account.',
+            'We closed your Next Train account and removed the live profile.',
             '',
-            'The request is for:',
+            'The request was for:',
             '',
             `• ${email}`,
             '',
-            'We have successfully removed the live profile.',
+            'What was removed',
+            'The live account row, the public profile, the push registration, and presence.',
             '',
-            'Thank you for trying out Next Train!',
+            'What is kept',
+            'A restricted operator record is kept for safety, abuse, and dispute review. That record is not used to run the app. After 36 months the personal fields on it are removed, unless a documented hold still applies.',
+            '',
+            'The sign-in itself stays. If you sign in again with the same Google, Facebook, or email account, Next Train restores the same account.',
+            '',
+            'If you did not ask for this, or you want to ask about the retained record, write to admin@nexttrain.co.za.',
+            '',
+            'Thank you for trying out Next Train.',
         ].join('\n');
         const subject = 'Next Train | Account Deletion';
         const href = window.ntReplySuggest?.mailtoReplyUrl
@@ -17194,7 +17315,7 @@ const Admin = {
         },
         'account-deletions': {
             title: 'Deletion requests',
-            body: 'A person who deletes their own account leaves the active list and stays here, on the same user ID. Open record shows the retained name, email, devices, and dates, and logs that view. Personal fields are removed after 36 months unless a hold is set. Draft email opens the same letter. Sending it from enock@nexttrain.co.za is the mailbox on this phone.',
+            body: 'A person who deletes their own account leaves the active list and stays here, on the same user ID. Open record shows the retained name, email, devices, and dates, and logs that view. Personal fields are removed after 36 months unless a hold is set. The community worker emails the person when the mail key is set, from accounts@nexttrain.co.za, and replies go to admin@nexttrain.co.za. Draft email opens the same letter if that send did not go out.',
         },
         'live-share': {
             title: 'Live sharing',
@@ -17557,9 +17678,12 @@ const Admin = {
                         <div id="ut-accounts-chips" class="flex flex-wrap gap-1"></div>
                     </div>
                     <div id="ut-accounts-filters" class="mb-2">
-                        <button type="button" id="ut-filters-toggle" class="w-full flex items-center justify-between px-2.5 py-2 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-[10px] font-black uppercase tracking-wider text-gray-500 dark:text-gray-400 focus:outline-none">
-                            <span>Filters</span>
-                            <svg id="ut-filters-chevron" class="w-4 h-4 transform transition-transform -rotate-90" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+                        <button type="button" id="ut-filters-toggle" class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-[10px] font-black uppercase tracking-wider text-gray-500 dark:text-gray-400 focus:outline-none">
+                            <span class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                <span>Filters</span>
+                                <span id="ut-filters-badges" class="ut-filter-badges"></span>
+                            </span>
+                            <svg id="ut-filters-chevron" class="w-4 h-4 shrink-0 transform transition-transform -rotate-90" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
                         </button>
                         <div id="ut-filters-body" class="hidden grid grid-cols-2 gap-2 mt-2">
                             <input type="search" id="ut-accounts-q" class="col-span-2 h-10 px-3 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white outline-none" placeholder="Name or email" autocomplete="off">
@@ -17858,6 +17982,26 @@ const Admin = {
                 Admin._accountRows = rows;
                 Admin._accountTotal = keyCount == null ? null : Math.max(0, keyCount - hiddenInDirectory);
                 Admin._accountHasMore = keyCount != null ? rows.length < keyCount : rows.length >= 200;
+                Admin._accountInsightRows = rows.map((row) => ({ region: row.region || '', provider: row.provider || '' }));
+                if (Admin._accountHasMore) {
+                    try {
+                        const full = await readJson(`${dynamicEndpoint}account_directory.json?${auth}`);
+                        Admin._accountInsightRows = Object.entries(full || {})
+                            .filter(([uid, row]) => row && typeof row === 'object' && !hidden.has(uid))
+                            .map(([uid, row]) => {
+                                const user = users && users[uid] && typeof users[uid] === 'object' ? users[uid] : {};
+                                const displayName = pickText(row.displayName, 80) || pickText(user.displayName, 80);
+                                const email = pickText(row.email, 160) || pickText(user.email, 160);
+                                const provider = row.provider || user.provider || '';
+                                if (!(displayName || email) || String(provider) === 'anonymous') return null;
+                                return {
+                                    region: pickText(row.region, 8).toUpperCase() || pickText(user.region, 8).toUpperCase(),
+                                    provider,
+                                };
+                            })
+                            .filter(Boolean);
+                    } catch { /* the first page still paints the bars */ }
+                }
                 Admin._accountEndpoint = dynamicEndpoint;
                 Admin._accountAuth = auth;
                 Admin._accountSecret = secret;
@@ -18316,7 +18460,24 @@ const Admin = {
                 return true;
             });
             const filtering = !!(q || (region && region !== '') || (provider && provider !== '') || route || emailFilter || whatsappFilter || tripsFilter);
-            const insightRows = filtering ? filtered : rows;
+            const insightSource = (!filtering && Array.isArray(Admin._accountInsightRows) && Admin._accountInsightRows.length)
+                ? Admin._accountInsightRows
+                : (filtering ? filtered : rows);
+            const insightRows = insightSource;
+            const esc = (value) => (typeof escapeHTML === 'function' ? escapeHTML(String(value || '')) : String(value || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+            const filterBadges = [];
+            if (q) filterBadges.push('Name or email');
+            if (region) filterBadges.push(region === 'none' ? 'No region yet' : region);
+            if (provider) filterBadges.push(({ 'google.com': 'Google', password: 'Email', 'facebook.com': 'Facebook', 'apple.com': 'Apple', other: 'Other' })[provider] || 'Sign-in');
+            if (route) filterBadges.push('Route');
+            if (emailFilter) filterBadges.push(emailFilter === 'yes' ? 'Has an email' : 'No email');
+            if (whatsappFilter) filterBadges.push(whatsappFilter === 'yes' ? 'Has WhatsApp' : 'No WhatsApp');
+            if (tripsFilter) filterBadges.push(tripsFilter === 'yes' ? 'Has trip plans' : 'No trip plans');
+            if (sortKey && sortKey !== 'joined-desc') filterBadges.push('Sort');
+            const badgeEl = document.getElementById('ut-filters-badges');
+            if (badgeEl) {
+                badgeEl.innerHTML = filterBadges.map((label) => `<span class="ut-filter-badge">${esc(label)}</span>`).join('');
+            }
             const byNumber = (key, dir) => (a, b) => ((Number(a[key]) || 0) - (Number(b[key]) || 0)) * dir;
             if (sortKey === 'joined-asc') filtered.sort(byNumber('joinedAt', 1));
             else if (sortKey === 'created-desc') filtered.sort(byNumber('accountCreatedAt', -1));
@@ -18359,11 +18520,12 @@ const Admin = {
             }
             const regionsEl = document.getElementById('ut-accounts-regions');
             if (regionsEl) {
-                const max = Math.max(1, tally.GP, tally.WC, tally.KZN, tally.EC);
-                regionsEl.innerHTML = ['GP', 'WC', 'KZN', 'EC'].map((code) => {
-                    const n = tally[code] || 0;
-                    const pct = Math.round((n / max) * 100);
-                    return `<div class="flex items-center gap-2"><span class="w-8 text-[10px] font-black text-slate-500">${code}</span><span class="flex-1 h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"><span class="block h-full rounded-full bg-indigo-500/80" style="width:${pct}%"></span></span><span class="w-8 text-right text-[10px] font-mono text-slate-500">${n}</span></div>`;
+                const max = Math.max(1, tally.GP, tally.WC, tally.KZN, tally.EC, tally.none);
+                const regionRows = [['GP', tally.GP], ['WC', tally.WC], ['KZN', tally.KZN], ['EC', tally.EC]];
+                if (tally.none) regionRows.push(['None', tally.none]);
+                regionsEl.innerHTML = regionRows.map(([code, n]) => {
+                    const pct = Math.round(((n || 0) / max) * 100);
+                    return `<div class="flex items-center gap-2"><span class="w-8 text-[10px] font-black text-slate-500">${code}</span><span class="flex-1 h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"><span class="block h-full rounded-full bg-indigo-500/80" style="width:${pct}%"></span></span><span class="w-8 text-right text-[10px] font-mono text-slate-500">${n || 0}</span></div>`;
                 }).join('');
             }
             const chipsEl = document.getElementById('ut-accounts-chips');
@@ -18374,6 +18536,7 @@ const Admin = {
                     chip(`Email ${signIn.email}`),
                     chip(`Facebook ${signIn.facebook}`),
                     chip(`Apple ${signIn.apple}`),
+                    signIn.other ? chip(`Other ${signIn.other}`) : '',
                     tally.none ? chip(`No region ${tally.none}`) : '',
                 ].filter(Boolean).join('');
             }
@@ -18385,7 +18548,6 @@ const Admin = {
                 list.innerHTML = '<p class="text-xs text-gray-400 text-center py-4">No accounts match these filters.</p>';
                 return;
             }
-            const esc = (value) => (typeof escapeHTML === 'function' ? escapeHTML(String(value || '')) : String(value || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
             const providerMark = (id) => {
                 const key = String(id || '');
                 if (key === 'google.com') {
@@ -18402,7 +18564,6 @@ const Admin = {
                 }
                 return '';
             };
-            const regionLabel = (code) => ({ GP: 'Gauteng', WC: 'Western Cape', KZN: 'KwaZulu-Natal', EC: 'Eastern Cape' }[code] || '');
             list.innerHTML = '';
             filtered.forEach((row) => {
                 const btn = document.createElement('div');
@@ -18412,7 +18573,6 @@ const Admin = {
                 const joinedParts = Number(row.joinedAt) > 0 ? Admin.sheetWhen(Number(row.joinedAt)) : { date: '', time: '' };
                 const when = joinedParts.date ? `${joinedParts.date}, ${joinedParts.time}` : '';
                 const known = (typeof ROUTES !== 'undefined' && row.lastRouteId && ROUTES[row.lastRouteId]) ? ROUTES[row.lastRouteId] : null;
-                const region = regionLabel(row.region);
                 const points = Number.isFinite(Number(row.points)) ? Number(row.points) : 0;
                 const createdParts = Number(row.accountCreatedAt) > 0 ? Admin.sheetWhen(Number(row.accountCreatedAt)) : { date: '', time: '' };
                 const created = createdParts.date ? `${createdParts.date}, ${createdParts.time}` : '';
@@ -18427,13 +18587,21 @@ const Admin = {
                 const trips = row.hasTrips
                     ? `<span class="ut-mark text-sky-600 dark:text-sky-400" title="Has trip plans" aria-label="Has trip plans">${Admin.icon('map', 'w-4 h-4')}</span>`
                     : '';
-                const whenBits = [when ? `Joined ${esc(when)}` : '', created && created !== when ? `Created ${esc(created)}` : '', esc(row.appVersion || 'Not recorded')].filter(Boolean).join(' · ');
-                const whenRow = whenBits ? `<span class="admin-sheet-card-meta">${whenBits}</span>` : '';
+                const whenRow = [
+                    when ? `<span class="admin-sheet-card-meta">Joined ${esc(when)}</span>` : '',
+                    created && created !== when ? `<span class="admin-sheet-card-meta">Created ${esc(created)}</span>` : '',
+                ].join('');
                 const routeText = known ? Admin.formatRouteLabelPlain(known.name) : (row.lastRouteId ? routeName(row.lastRouteId) : '');
-                const routeWithRegion = [region, routeText].filter(Boolean).join(' | ');
-                const routeLine = routeWithRegion ? `<span class="admin-sheet-card-meta ut-ellipsis" title="${esc(routeWithRegion)}">${esc(routeWithRegion)}</span>` : '';
-                const nameLine = `${row.displayName || 'Passenger'} - ${points} points`;
-                btn.innerHTML = `<span class="ut-mark-stack">${providerMark(row.provider)}${feedbackMark}${phoneMark}${trips}</span><span class="admin-sheet-card-title ut-ellipsis">${esc(nameLine)}</span><span class="admin-sheet-card-body ut-ellipsis" title="${esc(row.email || '')}">${esc(row.email || 'No email')}</span>${routeLine}${whenRow}`;
+                const regionCode = String(row.region || '').trim().toUpperCase();
+                const routeTitle = [regionCode, routeText].filter(Boolean).join(' ');
+                const routeLine = routeTitle
+                    ? `<span class="admin-sheet-card-meta ut-ellipsis" title="${esc(routeTitle)}">${regionCode ? `<b>${esc(regionCode)}</b>` : ''}${regionCode && routeText ? ' ' : ''}${esc(routeText)}</span>`
+                    : '';
+                const tier = points >= 600 ? 'platinum' : points >= 250 ? 'gold' : points >= 80 ? 'silver' : 'bronze';
+                const medalFill = { bronze: '#cd7f32', silver: '#c0c0c0', gold: '#e6b800', platinum: '#9aa4b2' }[tier];
+                const pointsChip = `<span class="community-bubble-marks" data-tier="${tier}" aria-label="${points} points"><span>${points}</span><svg class="community-bubble-medal" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><circle cx="8" cy="8" r="6.4" fill="${medalFill}" stroke="rgba(0,0,0,0.28)" stroke-width="1.1"/><path d="M8 4.15l1.05 2.14 2.36.34-1.7 1.66.4 2.35L8 9.55l-2.11 1.09.4-2.35-1.7-1.66 2.36-.34z" fill="#fff" opacity="0.95"/></svg></span>`;
+                const version = `<span class="ut-account-version">${esc(row.appVersion || 'Not recorded')}</span>`;
+                btn.innerHTML = `${version}<span class="ut-mark-stack">${providerMark(row.provider)}${feedbackMark}${phoneMark}${trips}</span><span class="admin-sheet-card-title ut-account-name"><span class="ut-ellipsis">${esc(row.displayName || 'Passenger')}</span>${pointsChip}</span><span class="admin-sheet-card-body ut-ellipsis" title="${esc(row.email || '')}">${esc(row.email || 'No email')}</span>${routeLine}${whenRow}`;
                 btn.addEventListener('click', (event) => {
                     const phoneBtn = event.target?.closest?.('[data-account-phone]');
                     if (phoneBtn) {
@@ -31091,7 +31259,84 @@ const Admin = {
             }
             document.getElementById('abuse-header-btn')?.scrollIntoView({ block: 'center' });
         };
-        const showModal = () => new Promise((resolve) => {
+        const securityEsc = (value) => String(value ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+        const securityWhen = (at) => {
+            const ms = Number(at || 0);
+            if (!ms) return '';
+            try {
+                return new Date(ms).toLocaleString('en-ZA', { timeZone: 'Africa/Johannesburg', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+            } catch { return ''; }
+        };
+        const sheetHref = (path) => {
+            const clean = String(path || '');
+            if (!clean.startsWith('/images/schedules/') || clean.includes('..')) return '';
+            return `https://nexttrain.co.za${clean}`;
+        };
+        const securityDetailHtml = (payload) => {
+            const blocks = [];
+            const dev = payload?.dev || {};
+            const refused = Array.isArray(dev.refused) ? dev.refused : [];
+            const devWatch = Array.isArray(dev.watch) ? dev.watch : [];
+            if (dev.status === 'watch') {
+                const lines = [`${Number(dev.attempts || 0)} checks did not open Dev Hub.`];
+                refused.forEach((row) => {
+                    const when = securityWhen(row.at);
+                    lines.push(`${securityEsc(row.email)} · ${Number(row.count || 1)} refused${row.country ? ` · ${securityEsc(row.country)}` : ''}${row.net ? ` · network ${securityEsc(row.net)}` : ''}${when ? ` · last ${securityEsc(when)}` : ''}`);
+                });
+                devWatch.forEach((row) => {
+                    lines.push(`Network ${securityEsc(row.net)} · ${securityEsc(row.country || 'unknown')} · ${Number(row.count || 0)} checks`);
+                });
+                blocks.push(`<section><p class="font-bold">Dev panel</p>${lines.map((line) => `<p>${line}</p>`).join('')}</section>`);
+            }
+            const sheets = payload?.sheets || {};
+            const sheetWatch = Array.isArray(sheets.watch) ? sheets.watch : [];
+            if (sheets.status === 'watch') {
+                const parts = [`${Number(sheets.total || 0)} printed-sheet views.`];
+                sheetWatch.forEach((row) => {
+                    parts.push(`<p>Network ${securityEsc(row.net)} · ${securityEsc(row.country || 'unknown')} · ${Number(row.files || 0)} files in 10 minutes · ${Number(row.requests || 0)} requests · ${Number(row.repeats || 0)} of one image · ${Number(row.corridorFiles || 0)} images of one route</p>`);
+                    const saved = Array.isArray(row.saved) ? row.saved : [];
+                    if (!saved.length) parts.push('<p>The file names for this watch are not in the summary yet.</p>');
+                    saved.forEach((file) => {
+                        const href = sheetHref(file.path);
+                        const name = securityEsc(String(file.path || '').split('/').pop() || file.path);
+                        const when = securityWhen(file.last);
+                        const label = `${name} · ${Number(file.count || 0)} time${Number(file.count) === 1 ? '' : 's'}${when ? ` · last ${securityEsc(when)}` : ''}`;
+                        parts.push(href
+                            ? `<p><a class="text-blue-600 dark:text-blue-400 underline" href="${securityEsc(href)}" target="_blank" rel="noopener noreferrer">${label}</a></p>`
+                            : `<p>${label}</p>`);
+                    });
+                });
+                blocks.push(`<section><p class="font-bold">Printed sheets</p>${parts.join('')}</section>`);
+            }
+            const probes = payload?.probes || {};
+            if (probes.status === 'watch') {
+                const parts = [];
+                [['purge', 'Purge guesses'], ['operator', 'Operator checks refused'], ['tracks', 'Map files refused']].forEach(([kind, title]) => {
+                    const slot = probes[kind] || {};
+                    const watch = Array.isArray(slot.watch) ? slot.watch : [];
+                    if (!watch.length && !Number(slot.total || 0)) return;
+                    parts.push(`<p>${title}: ${Number(slot.total || 0)}</p>`);
+                    watch.forEach((row) => {
+                        parts.push(`<p>Network ${securityEsc(row.net)} · ${securityEsc(row.country || 'unknown')} · ${Number(row.count || 0)}</p>`);
+                    });
+                });
+                blocks.push(`<section><p class="font-bold">Locks</p>${parts.join('')}</section>`);
+            }
+            const schedules = payload?.schedules || {};
+            if (schedules.status === 'watch') {
+                const parts = [`${Number(schedules.total || 0)} live-time reads. ${Number(schedules.blocked || 0)} blocked.`];
+                (Array.isArray(schedules.watch) ? schedules.watch : []).forEach((row) => {
+                    parts.push(`<p>Network ${securityEsc(row.net)} · ${securityEsc(row.country || 'unknown')} · ${Number(row.count || 0)} reads in one hour</p>`);
+                });
+                (Array.isArray(schedules.blockedWatch) ? schedules.blockedWatch : []).forEach((row) => {
+                    parts.push(`<p>Network ${securityEsc(row.net)} · ${securityEsc(row.country || 'unknown')} · ${Number(row.count || 0)} refused</p>`);
+                });
+                blocks.push(`<section><p class="font-bold">Live times</p>${parts.join('')}</section>`);
+            }
+            if (payload?.unseen) blocks.push(`<p class="text-[11px] text-slate-500">${securityEsc(payload.unseen)}</p>`);
+            return blocks.join('') || '<p>Something suspicious showed up. Open Security for the details.</p>';
+        };
+        const showModal = (payload) => new Promise((resolve) => {
             const modalId = 'admin-security-watch';
             let modal = document.getElementById(modalId);
             if (!modal) {
@@ -31107,7 +31352,7 @@ const Admin = {
                             <svg class="h-6 w-6 text-amber-700 dark:text-amber-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3l7 4v5c0 4.2-2.8 7.4-7 8.5C7.8 19.4 5 16.2 5 12V7l7-4z"></path></svg>
                         </div>
                         <h3 class="text-lg font-black text-gray-900 dark:text-white mb-2 tracking-tight">Check Security</h3>
-                        <p class="text-sm text-gray-500 dark:text-gray-400 mb-2 leading-relaxed">Something suspicious showed up. Open Security for the details.</p>
+                        <div class="text-left text-sm text-gray-600 dark:text-gray-300 mb-2 leading-relaxed max-h-64 overflow-y-auto space-y-3">${securityDetailHtml(payload)}</div>
                         <div class="flex space-x-3 mt-6">
                             <button type="button" id="asw-cancel" class="flex-1 bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-200 font-bold py-3 px-4 rounded-xl text-sm">Cancel</button>
                             <button type="button" id="asw-open" class="flex-1 bg-amber-600 text-white font-bold py-3 px-4 rounded-xl text-sm">Open Security</button>
@@ -31142,7 +31387,7 @@ const Admin = {
                 if (seen === mark) return true;
                 try { sessionStorage.setItem('nt_security_watch_seen', mark); } catch { /* the modal can show again */ }
                 console.warn('Security needs a look. Open Security for the details.');
-                const open = await showModal();
+                const open = await showModal(payload);
                 if (open) openSecurity();
                 return true;
             } catch {
@@ -31167,7 +31412,10 @@ const Admin = {
             alertPanel.parentNode.appendChild(diagPanel);
         }
 
-        if (diagPanel.dataset.loaded === "true") return;
+        if (diagPanel.dataset.loaded === "true") {
+            Admin.applyAdminPanelView();
+            return;
+        }
         diagPanel.dataset.loaded = "true";
 
         diagPanel.className = "bg-white dark:bg-gray-800 rounded-xl shadow-md border border-gray-200 dark:border-gray-700 p-4 mb-4 relative overflow-hidden transition-all duration-300";
@@ -31217,7 +31465,7 @@ const Admin = {
                 </div>
                 
                 <!-- GUARDIAN PHASE 1: Global Target Region (Controls Both Panels) -->
-                <div class="bg-gray-50 dark:bg-gray-900 p-3 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
+                <div class="admin-panel-keep bg-gray-50 dark:bg-gray-900 p-3 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
                     <label class="block text-[10px] font-bold text-gray-500 dark:text-gray-400 uppercase mb-1">Target Region (Matrix & Scan)</label>
                     <select id="diag-region-select" class="w-full h-10 px-3 rounded-lg bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-white text-xs focus:ring-2 focus:ring-blue-500 outline-none shadow-sm">
                         <option value="CURRENT">Active Region Only</option>
@@ -32182,19 +32430,30 @@ const Admin = {
             const refused = Array.isArray(dev.refused) ? dev.refused : [];
             const refusedText = refused.map((row) => {
                 const when = abuseWhen(row.at);
-                return `${abuseEsc(row.email)} ${Number(row.count || 1)} time${Number(row.count) === 1 ? '' : 's'}${when ? `, last ${abuseEsc(when)}` : ''}`;
+                return `${abuseEsc(row.email)} ${Number(row.count || 1)} time${Number(row.count) === 1 ? '' : 's'}${row.country ? ` · ${abuseEsc(row.country)}` : ''}${row.net ? ` · network ${abuseEsc(row.net)}` : ''}${when ? `, last ${abuseEsc(when)}` : ''}`;
             }).join('. ');
+            const devWatch = Array.isArray(dev.watch) ? dev.watch : [];
+            const devWatchText = devWatch.map((row) => `network ${abuseEsc(row.net)} · ${abuseEsc(row.country || 'unknown')} · ${Number(row.count || 0)} checks`).join('. ');
             const sheetWatch = Array.isArray(sheets.watch) ? sheets.watch : [];
             const sheetText = sheetWatch.map((row) => {
                 const bits = [`${abuseEsc(row.country || 'unknown')} · ${abuseEsc(row.net)}`];
                 if (Number(row.repeats) >= 6) bits.push(`${Number(row.repeats)} of one image`);
                 if (Number(row.corridorFiles) >= 4) bits.push(`${Number(row.corridorFiles)} images of one route`);
                 bits.push(`${Number(row.files || 0)} files · ${Number(row.requests || 0)} requests`);
-                return bits.join(' · ');
+                const saved = Array.isArray(row.saved) ? row.saved : [];
+                const files = saved.map((file) => {
+                    const path = String(file.path || '');
+                    const name = abuseEsc(path.split('/').pop() || path);
+                    const href = path.startsWith('/images/schedules/') && !path.includes('..') ? `https://nexttrain.co.za${path}` : '';
+                    const label = `${name} · ${Number(file.count || 0)}`;
+                    return href ? `<a class="underline" href="${abuseEsc(href)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label;
+                }).join(', ');
+                return `${bits.join(' · ')}${files ? `. ${files}` : ''}`;
             }).join('. ');
             const probes = payload?.probes || {};
             const probeCount = (slot) => Number(slot?.total || 0);
-            const probeText = `${probeCount(probes.purge)} purge guesses. ${probeCount(probes.operator)} operator checks refused. ${probeCount(probes.tracks)} map files refused.`;
+            const probeWatchText = (slot) => (Array.isArray(slot?.watch) ? slot.watch : []).map((row) => `network ${abuseEsc(row.net)} · ${abuseEsc(row.country || 'unknown')} · ${Number(row.count || 0)}`).join('. ');
+            const probeText = `${probeCount(probes.purge)} purge guesses${probeWatchText(probes.purge) ? `. ${probeWatchText(probes.purge)}` : ''}. ${probeCount(probes.operator)} operator checks refused${probeWatchText(probes.operator) ? `. ${probeWatchText(probes.operator)}` : ''}. ${probeCount(probes.tracks)} map files refused${probeWatchText(probes.tracks) ? `. ${probeWatchText(probes.tracks)}` : ''}.`;
             const scheduleWatch = Array.isArray(schedules.watch) ? schedules.watch : [];
             const scheduleText = scheduleWatch.map((row) => `${abuseEsc(row.country || 'unknown')} · ${abuseEsc(row.net)} · ${Number(row.count || 0)} reads in one hour`).join('. ');
             const blockedWatch = Array.isArray(schedules.blockedWatch) ? schedules.blockedWatch : [];
@@ -32204,7 +32463,7 @@ const Admin = {
                 : '';
             abuseLines.innerHTML = `
                 ${note}
-                ${line('Dev panel.', dev.status, `${Number(dev.attempts || 0)} checks did not open Dev Hub.${refusedText ? ` ${refusedText}.` : ''}`)}
+                ${line('Dev panel.', dev.status, `${Number(dev.attempts || 0)} checks did not open Dev Hub.${refusedText ? ` ${refusedText}.` : ''}${devWatchText ? ` ${devWatchText}.` : ''}`)}
                 ${line('Printed sheets.', sheets.status, `${Number(sheets.total || 0)} views.${sheetText ? ` ${sheetText}.` : ''}`)}
                 ${line('Locks.', probes.status, probeText)}
                 ${line('Live times.', schedules.status, `${Number(schedules.total || 0)} reads. ${Number(schedules.blocked || 0)} blocked.${scheduleText ? ` ${scheduleText}.` : ''}${blockedText ? ` ${blockedText}.` : ''}`)}
@@ -32654,6 +32913,7 @@ const Admin = {
                 resultsDiv.innerHTML = summary + html;
             }, 400);
         };
+        Admin.applyAdminPanelView();
     },
 
     /**
@@ -33538,6 +33798,7 @@ const Admin = {
         }
         if (maintPanel.dataset.loaded === "true") {
             Admin.collapseSystemControlAccordions();
+            Admin.applyAdminPanelView();
             return;
         }
         maintPanel.dataset.loaded = "true";
@@ -35802,6 +36063,7 @@ const Admin = {
                 }
             };
         }
+        Admin.applyAdminPanelView();
     },
 
     // --- 10. OPERATIONS ROADMAP (JIRA BOARD) ---
