@@ -5097,6 +5097,51 @@ const Admin = {
         return `${Number(match[3])} ${name} ${match[1]}`;
     },
 
+    /** Admin dates: 21 Dec 2026. Short form when a tile is tight: 21 Dec. */
+    _adminDayLabel: (iso, short = false) => {
+        const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+        if (!match) return '';
+        const name = Admin._adMonths[Number(match[2]) - 1] || '';
+        const day = match[3];
+        return short ? `${day} ${name}` : `${day} ${name} ${match[1]}`;
+    },
+
+    alertPlainText: (html) => {
+        try {
+            const d = document.createElement('div');
+            d.innerHTML = String(html || '');
+            return (d.textContent || '').replace(/\s+/g, ' ').trim();
+        } catch {
+            return String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        }
+    },
+
+    alertListSnippet: (item) => {
+        const title = String(item?.title || '').trim();
+        const body = Admin.alertPlainText(item?.message || item?.text || item?.longExplanation || item?.buttonText || '');
+        const line = [title, body].filter(Boolean).join(' - ');
+        return line.slice(0, 140) || '(no message)';
+    },
+
+    alertSearchHaystack: (item) => {
+        const notice = item?.notice && typeof item.notice === 'object' ? item.notice : item;
+        return [
+            notice?.title,
+            Admin.alertPlainText(notice?.message || notice?.text || ''),
+            Admin.alertPlainText(notice?.longExplanation || ''),
+            notice?.buttonText,
+            notice?.sourceName,
+            item?.title,
+            Admin.alertPlainText(item?.message || ''),
+        ].filter(Boolean).join(' ').toLowerCase();
+    },
+
+    alertMatchesSearch: (item, query) => {
+        const needle = String(query || '').trim().toLowerCase();
+        if (!needle) return true;
+        return Admin.alertSearchHaystack(item).includes(needle);
+    },
+
     _prettyIsoSpan: (start, end) => {
         const a = Admin._prettyIsoDay(start);
         const b = Admin._prettyIsoDay(end);
@@ -7201,6 +7246,17 @@ const Admin = {
     },
 
     _wideChartSvg: (which) => {
+        if (which === 'accounts') {
+            const chart = Admin._accountChart;
+            const bucket = Admin._accountBucket === 'WAU' || Admin._accountBucket === 'MAU' ? Admin._accountBucket : 'DAU';
+            const plot = chart?.plot || Admin._clusterAdDays(chart?.labels, chart?.series, bucket);
+            if (!plot?.series?.length) return '';
+            return Admin._buildLineGraphSVG(plot.series, plot.labels.map((day) => Admin._adAxisLabel(day)), 'New accounts', plot.series.length - 1, false, null, {
+                metricWord: 'New accounts',
+                gradTag: 'accountsWide',
+                wide: true,
+            });
+        }
         if (which === 'ads') {
             const chart = Admin._adChart;
             const bucket = Admin._adBucket === 'WAU' || Admin._adBucket === 'MAU' ? Admin._adBucket : 'DAU';
@@ -7290,9 +7346,10 @@ const Admin = {
 
     offerChartExport: async (which) => {
         const ads = which === 'ads';
+        const accounts = which === 'accounts';
         const format = await Admin.secureChoice(
             'Download export',
-            ads ? 'Export the ad period on screen.' : 'Export the graph on screen.',
+            ads ? 'Export the ad period on screen.' : (accounts ? 'Export the new accounts on screen.' : 'Export the graph on screen.'),
             [
                 { id: 'graph', label: 'Graph (.png)', primary: true },
                 { id: 'csv', label: 'Excel (.csv)' },
@@ -7301,15 +7358,16 @@ const Admin = {
         if (!format) return;
         if (format === 'csv') {
             if (ads) Admin.exportAdRevenueSheet();
+            else if (accounts) Admin.exportAccountTrendSheet();
             else Admin.exportUserChartSheet();
             return;
         }
         const chart = ads ? Admin._adChart : Admin._lastChart;
         const adParts = Admin._adTitleParts();
         Admin.exportTrendGraph({
-            wideSource: ads ? 'ads' : 'users',
-            title: ads ? adParts.heading : (chart?.title || 'Telemetry'),
-            detail: ads ? (adParts.range || 'Viewable impressions') : 'Activity on this graph',
+            wideSource: ads ? 'ads' : (accounts ? 'accounts' : 'users'),
+            title: ads ? adParts.heading : (accounts ? 'New accounts' : (chart?.title || 'Telemetry')),
+            detail: ads ? (adParts.range || 'Viewable impressions') : (accounts ? (document.getElementById('ut-accounts-trend-note')?.textContent || 'New accounts') : 'Activity on this graph'),
         });
     },
 
@@ -7320,7 +7378,7 @@ const Admin = {
         const svg = Admin._wideChartSvg(which);
         if (!svg) {
             if (typeof showToast === 'function') {
-                showToast(which === 'ads' ? 'No impressions in this period.' : 'The graph is still loading.', 'info');
+                showToast(which === 'ads' ? 'No impressions in this period.' : (which === 'accounts' ? 'No new accounts in this period.' : 'The graph is still loading.'), 'info');
             }
             return;
         }
@@ -8611,7 +8669,7 @@ const Admin = {
             <button id="action-header-btn" type="button" class="w-full text-left text-xs font-bold text-gray-400 uppercase tracking-wider flex items-center justify-center focus:outline-none relative">
                 <span class="flex flex-col items-center">
                     ${Admin.tileIcon('activity', 'text-blue-600 dark:text-blue-400')}
-                    <span class="text-blue-600 dark:text-blue-400">State Monitor (${total})</span>
+                    <span class="text-blue-600 dark:text-blue-400">State Monitor</span>
                 </span>
                 <span class="admin-unread-badge ${total ? '' : 'hidden'}" aria-label="Active items">${total || ''}</span>
                 <svg id="action-chevron" class="w-4 h-4 transform transition-transform -rotate-90 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
@@ -9267,7 +9325,11 @@ const Admin = {
         if (panelId === 'delay-reports-panel' && typeof Admin.fetchDelayReports === 'function') Admin.fetchDelayReports();
         if (panelId === 'live-share-panel' && typeof Admin.fetchRideShareLog === 'function') Admin.fetchRideShareLog();
         if (panelId === 'moderation-queue-panel' && typeof Admin.fetchModerationQueue === 'function') Admin.fetchModerationQueue();
-        if (panelId === 'user-trust-panel' && requestedId !== 'account-deletions-panel' && typeof Admin.fetchActiveBans === 'function') Admin.fetchActiveBans();
+        if (panelId === 'user-trust-panel' && requestedId !== 'account-deletions-panel') {
+            if (typeof Admin.setUtTab === 'function') Admin.setUtTab('accounts');
+            else if (typeof Admin.fetchAccountDirectory === 'function') Admin.fetchAccountDirectory();
+            if (typeof Admin.fetchActiveBans === 'function') Admin.fetchActiveBans();
+        }
         if (panelId === 'deadends-panel' && typeof Admin.fetchDeadEnds === 'function') {
             Admin._deSortMode = Admin._deSortMode || 'recent';
             const sortBtn = document.getElementById('de-sort-btn');
@@ -17065,7 +17127,7 @@ const Admin = {
             body: 'Station SEO reviews land here as pending. Approve to publish on the station page, or reject to keep them private. Contact stays operator-only.',
         },
         'user-trust': {
-            title: 'User accounts and bans',
+            title: 'Accounts and bans',
             body: 'Accounts, bans, lookup, and deletion requests are in this panel.',
         },
         'account-deletions': {
@@ -17248,18 +17310,46 @@ const Admin = {
         const list = wrap?.querySelector('.nt-premium-list');
         if (!trigger || !list || trigger.dataset.liftBound === '1') return;
         trigger.dataset.liftBound = '1';
+        const containingOrigin = () => {
+            let node = list.parentElement;
+            while (node && node !== document.documentElement) {
+                const style = getComputedStyle(node);
+                const transformed = style.transform !== 'none'
+                    || style.perspective !== 'none'
+                    || (style.filter && style.filter !== 'none')
+                    || String(style.willChange || '').includes('transform');
+                if (transformed) {
+                    const box = node.getBoundingClientRect();
+                    return { top: box.top, left: box.left };
+                }
+                node = node.parentElement;
+            }
+            return { top: 0, left: 0 };
+        };
         const place = () => {
             if (list.classList.contains('hidden')) return;
             const rect = trigger.getBoundingClientRect();
-            const below = Math.max(160, Math.min(320, window.innerHeight - rect.bottom - 24));
+            const origin = containingOrigin();
+            const spaceBelow = window.innerHeight - rect.bottom - 12;
+            const spaceAbove = rect.top - 12;
+            const openUp = spaceBelow < 148 && spaceAbove > spaceBelow;
+            const room = Math.max(120, Math.min(320, openUp ? spaceAbove : spaceBelow));
             list.style.position = 'fixed';
-            list.style.left = `${Math.max(8, rect.left)}px`;
+            list.style.left = `${Math.max(8, rect.left) - origin.left}px`;
             list.style.width = `${Math.min(rect.width, window.innerWidth - 16)}px`;
-            list.style.top = `${rect.bottom + 4}px`;
-            list.style.maxHeight = `${below}px`;
+            list.style.maxHeight = `${room}px`;
             list.style.zIndex = '260';
+            if (openUp) {
+                list.style.top = 'auto';
+                list.style.bottom = `${window.innerHeight - rect.top + 4 - origin.top}px`;
+            } else {
+                list.style.bottom = 'auto';
+                list.style.top = `${rect.bottom + 4 - origin.top}px`;
+            }
         };
         trigger.addEventListener('click', () => requestAnimationFrame(place));
+        window.addEventListener('resize', place, { passive: true });
+        window.addEventListener('scroll', place, { passive: true, capture: true });
     },
 
     /** In-app menu for admin <select>s. Skips hidden fields and the maintenance menus. */
@@ -17301,7 +17391,7 @@ const Admin = {
             <div id="ut-header-btn" class="w-full text-left text-xs font-bold text-gray-400 uppercase tracking-wider flex items-center justify-center focus:outline-none relative cursor-pointer">
                 <span class="flex flex-col items-center">
                     ${Admin.tileIcon('user', 'text-indigo-500 dark:text-indigo-400')}
-                    <span>User Accounts &amp; Bans</span>
+                    <span>Accounts &amp; Bans</span>
                 </span>
                 <span id="ut-unread-badge" class="admin-unread-badge hidden" aria-label="Pending deletion requests"></span>
                 <svg id="ut-chevron" class="absolute right-3 w-4 h-4 transform transition-transform -rotate-90 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
@@ -17345,6 +17435,58 @@ const Admin = {
                         </div>
                         <p id="ut-accounts-count" class="text-2xl font-black text-blue-800 dark:text-blue-200 leading-none mt-0.5">—</p>
                         <p id="ut-accounts-count-sub" class="text-[10px] text-blue-700/80 dark:text-blue-300/80 mt-1">People who created an account. Guests stay off this list.</p>
+                    </div>
+                    <div id="ut-accounts-trend" class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-gray-900/50 px-3 py-2.5 mb-2 space-y-3">
+                        <div class="flex items-center justify-between px-1 gap-2">
+                            <span class="text-[10px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest">New accounts</span>
+                            <span class="flex items-center gap-2 min-w-0">
+                                <button type="button" id="ut-accounts-landscape" class="text-sm text-gray-400 hover:text-blue-500 focus:outline-none px-1 shrink-0" title="Landscape" aria-label="Open new accounts landscape">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2" stroke-width="2"></rect></svg>
+                                </button>
+                                <button type="button" id="ut-accounts-export" class="text-sm text-gray-400 hover:text-blue-500 focus:outline-none px-1 shrink-0" title="Export" aria-label="Export new accounts">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                                </button>
+                                <button type="button" id="ut-accounts-expand" class="text-sm text-gray-400 hover:text-blue-500 focus:outline-none px-1 shrink-0" title="Full Screen" aria-label="Open new accounts full screen">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>
+                                </button>
+                            </span>
+                        </div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <input id="ut-accounts-start" type="date" class="w-full h-10 px-2 rounded-lg bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[12px] font-semibold text-gray-800 dark:text-gray-100 focus:outline-none" aria-label="From">
+                            <input id="ut-accounts-end" type="date" class="w-full h-10 px-2 rounded-lg bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[12px] font-semibold text-gray-800 dark:text-gray-100 focus:outline-none" aria-label="To">
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <div class="relative min-w-0 flex-1" id="ut-accounts-range">
+                                <button type="button" id="ut-accounts-range-btn" class="w-full h-10 px-2 rounded-lg bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[12px] font-semibold text-gray-800 dark:text-gray-100 flex items-center justify-between gap-2 focus:outline-none" aria-haspopup="listbox" aria-expanded="false" aria-controls="ut-accounts-range-list">
+                                    <span id="ut-accounts-range-label" class="truncate">This month</span>
+                                    <svg class="w-4 h-4 text-gray-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+                                </button>
+                                <ul id="ut-accounts-range-list" class="absolute z-[200] left-0 right-0 mt-1 hidden max-h-60 overflow-y-auto rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xl text-left" role="listbox"></ul>
+                            </div>
+                            <button type="button" id="ut-accounts-search" class="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white border border-blue-600 text-[10px] font-bold uppercase tracking-wide focus:outline-none shrink-0">Search</button>
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div class="bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 text-center">
+                                <span class="block text-[10px] text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider mb-1">New</span>
+                                <span id="ut-accounts-new" class="text-2xl font-black text-gray-800 dark:text-gray-200">--</span>
+                            </div>
+                            <div class="bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 text-center">
+                                <span class="block text-[10px] text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider mb-1">Total</span>
+                                <span id="ut-accounts-total" class="text-2xl font-black text-gray-800 dark:text-gray-200">--</span>
+                            </div>
+                            <div class="bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 text-center">
+                                <span class="block text-[10px] text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider mb-1">Per day</span>
+                                <span id="ut-accounts-per-day" class="text-lg font-black text-gray-800 dark:text-gray-200">--</span>
+                            </div>
+                            <div class="bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 text-center">
+                                <span class="block text-[10px] text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider mb-1">Busiest day</span>
+                                <span id="ut-accounts-busiest" class="text-lg font-black text-gray-800 dark:text-gray-200">--</span>
+                            </div>
+                        </div>
+                        <div id="ut-accounts-chart" class="h-28 bg-white dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden flex items-center justify-center cursor-pointer hover:border-blue-300">
+                            <span class="text-xs text-gray-400">Loading graph...</span>
+                        </div>
+                        <p id="ut-accounts-trend-note" class="text-[10px] text-gray-400"></p>
                     </div>
                     <div id="ut-accounts-insights" class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-gray-900/50 px-3 py-2.5 mb-2 space-y-2">
                         <p class="text-[10px] font-black uppercase tracking-widest text-slate-500">Insights</p>
@@ -17658,6 +17800,7 @@ const Admin = {
                 Admin._accountAuth = auth;
                 Admin._accountSecret = secret;
                 Admin.paintAccountDirectory();
+                Admin.loadAccountTrend().catch(() => Admin.paintAccountTrend());
                 Admin.attachAccountSignals(secret, dynamicEndpoint).catch(() => {});
             } catch (e) {
                 list.innerHTML = `<p class="text-xs text-red-500 text-center py-3">${(typeof escapeHTML === 'function' ? escapeHTML(e?.message || 'Could not load accounts') : 'Could not load accounts')}</p>`;
@@ -17805,6 +17948,258 @@ const Admin = {
             } finally {
                 Admin._accountLoadingMore = false;
             }
+        };
+
+        Admin._accountDay = (ms) => {
+            const n = Number(ms) || 0;
+            if (!n) return '';
+            const parts = new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Africa/Johannesburg',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+            }).formatToParts(new Date(n));
+            const pick = (type) => parts.find((part) => part.type === type)?.value || '';
+            return `${pick('year')}-${pick('month')}-${pick('day')}`;
+        };
+
+        Admin._accountDaysBetween = (start, end) => {
+            const days = [];
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || start > end) return days;
+            const cursor = new Date(`${start}T12:00:00Z`);
+            const last = new Date(`${end}T12:00:00Z`);
+            while (cursor <= last && days.length < 800) {
+                days.push(cursor.toISOString().slice(0, 10));
+                cursor.setUTCDate(cursor.getUTCDate() + 1);
+            }
+            return days;
+        };
+
+        Admin.loadAccountTrend = async () => {
+            const endpoint = Admin._accountEndpoint;
+            const auth = Admin._accountAuth;
+            const hidden = Admin._deletedAccountUids instanceof Set ? Admin._deletedAccountUids : new Set();
+            let rows = Array.isArray(Admin._accountRows) ? Admin._accountRows : [];
+            if (endpoint && auth) {
+                try {
+                    const res = await fetch(`${endpoint}account_directory.json?${auth}`);
+                    if (res.ok) {
+                        const data = (await res.json()) || {};
+                        rows = Object.entries(data)
+                            .filter(([uid, row]) => row && typeof row === 'object' && !hidden.has(uid))
+                            .map(([uid, row]) => ({
+                                uid,
+                                createdAt: Number(row.createdAt) || Number(row.accountCreatedAt) || 0,
+                                region: String(row.region || '').toUpperCase(),
+                                provider: String(row.provider || ''),
+                            }));
+                    }
+                } catch { /* the loaded page still paints a trend */ }
+            }
+            Admin._accountTrendRows = rows;
+            if (!Admin._accountRangeReady) {
+                const today = Admin.johannesburgDayOffset(0);
+                const startInput = document.getElementById('ut-accounts-start');
+                const endInput = document.getElementById('ut-accounts-end');
+                if (startInput && !startInput.value) startInput.value = `${today.slice(0, 8)}01`;
+                if (endInput && !endInput.value) endInput.value = today;
+                Admin._accountRangeId = 'month';
+                Admin._accountRangeReady = true;
+            }
+            Admin.paintAccountTrend();
+        };
+
+        Admin.paintAccountTrend = () => {
+            const rows = Array.isArray(Admin._accountTrendRows) ? Admin._accountTrendRows : (Array.isArray(Admin._accountRows) ? Admin._accountRows : []);
+            const start = String(document.getElementById('ut-accounts-start')?.value || '');
+            const end = String(document.getElementById('ut-accounts-end')?.value || '');
+            const days = Admin._accountDaysBetween(start, end);
+            const counts = Object.fromEntries(days.map((day) => [day, 0]));
+            let firstDay = '';
+            rows.forEach((row) => {
+                const day = Admin._accountDay(row.createdAt || row.joinedAt);
+                if (!day) return;
+                if (!firstDay || day < firstDay) firstDay = day;
+                if (counts[day] != null) counts[day] += 1;
+            });
+            Admin._accountFirstDay = firstDay;
+            const series = days.map((day) => counts[day] || 0);
+            const created = series.reduce((sum, n) => sum + n, 0);
+            let busiestDay = '';
+            let busiestCount = 0;
+            days.forEach((day, index) => {
+                if (series[index] > busiestCount) {
+                    busiestCount = series[index];
+                    busiestDay = day;
+                }
+            });
+            const setText = (id, value) => {
+                const el = document.getElementById(id);
+                if (el) el.textContent = value;
+            };
+            setText('ut-accounts-new', days.length ? String(created) : '--');
+            setText('ut-accounts-total', String(Number.isFinite(Admin._accountTotal) ? Admin._accountTotal : rows.length));
+            setText('ut-accounts-per-day', days.length ? (created / days.length).toFixed(created % days.length ? 1 : 0) : '--');
+            const busiestLabel = busiestDay ? Admin._adminDayLabel(busiestDay, true) : '';
+            setText('ut-accounts-busiest', busiestDay ? `${busiestLabel} · ${busiestCount}` : '--');
+            const busiestEl = document.getElementById('ut-accounts-busiest');
+            if (busiestEl) busiestEl.title = busiestDay ? Admin._adminDayLabel(busiestDay) : '';
+            const note = document.getElementById('ut-accounts-trend-note');
+            if (note) note.textContent = days.length ? `${created} new account${created === 1 ? '' : 's'} from ${Admin._adminDayLabel(start)} to ${Admin._adminDayLabel(end)}.` : 'Pick a from date and a to date.';
+            const bucket = Admin._accountBucket === 'WAU' || Admin._accountBucket === 'MAU' ? Admin._accountBucket : 'DAU';
+            Admin._accountBucket = bucket;
+            const plot = Admin._clusterAdDays(days, series, bucket);
+            Admin._accountChart = { labels: days, series, plot };
+            const mini = document.getElementById('ut-accounts-chart');
+            if (mini) {
+                mini.innerHTML = series.length
+                    ? Admin._buildLineGraphSVG(series, days.map((day) => Admin._adAxisLabel(day)), 'New accounts', series.length - 1, true, null, { metricWord: 'New accounts', gradTag: 'accountsMini' })
+                    : '<span class="text-xs text-gray-400">No days in this period.</span>';
+            }
+            const full = document.getElementById('ut-accounts-chart-svg');
+            if (full && document.getElementById('ut-accounts-chart-panel')) {
+                full.innerHTML = plot.series.length
+                    ? Admin._buildLineGraphSVG(plot.series, plot.labels.map((day) => Admin._adAxisLabel(day)), 'New accounts', plot.series.length - 1, false, null, { metricWord: 'New accounts', gradTag: 'accountsFull' })
+                    : '<span class="text-xs text-gray-400">No days in this period.</span>';
+            }
+            const heading = document.getElementById('ut-accounts-chart-range');
+            if (heading) heading.textContent = days.length ? `${Admin._adminDayLabel(start)} to ${Admin._adminDayLabel(end)}` : '';
+            document.querySelectorAll('[data-account-bucket]').forEach((btn) => {
+                const on = btn.getAttribute('data-account-bucket') === bucket;
+                btn.classList.toggle('is-on', on);
+                btn.classList.toggle('nt-chart-tool-primary', on);
+                btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
+        };
+
+        Admin.bindAccountTrend = () => {
+            if (Admin._accountTrendBound) return;
+            Admin._accountTrendBound = true;
+            const startInput = document.getElementById('ut-accounts-start');
+            const endInput = document.getElementById('ut-accounts-end');
+            const rangeBtn = document.getElementById('ut-accounts-range-btn');
+            const rangeList = document.getElementById('ut-accounts-range-list');
+            const rangeLabel = document.getElementById('ut-accounts-range-label');
+            const paintRange = (selected) => {
+                const today = Admin.johannesburgDayOffset(0);
+                const choices = window.ntAdRange?.adRevenueRangeChoices?.(today) || [
+                    { id: 'all', label: 'All' },
+                    { id: 'month', label: 'This month' },
+                    { id: 'last', label: 'Last month' },
+                ];
+                if (rangeLabel) rangeLabel.textContent = choices.find((row) => row.id === selected)?.label || 'Custom';
+                if (!rangeList) return;
+                rangeList.innerHTML = choices.map((row) => {
+                    const on = row.id === selected;
+                    return `<li><button type="button" class="w-full text-left px-3 py-2 text-[12px] font-semibold ${on ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-200' : 'text-gray-800 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-gray-700'}" role="option" aria-selected="${on ? 'true' : 'false'}" data-account-range="${row.id}">${row.label}</button></li>`;
+                }).join('');
+            };
+            const applyRange = (id) => {
+                const today = Admin.johannesburgDayOffset(0);
+                let bounds = window.ntAdRange?.adRevenueRangeBounds?.(id, today, Admin._accountFirstDay || '');
+                if (!bounds && id === 'month') bounds = { start: `${today.slice(0, 8)}01`, end: today };
+                if (id === 'all') bounds = { start: '2026-11-01', end: today };
+                if (!bounds && id === 'last') {
+                    const year = Number(today.slice(0, 4));
+                    const month = Number(today.slice(5, 7));
+                    const end = new Date(Date.UTC(year, month - 1, 0)).toISOString().slice(0, 10);
+                    const start = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 10);
+                    bounds = { start, end };
+                }
+                if (!bounds) return;
+                Admin._accountRangeId = id;
+                if (startInput) startInput.value = bounds.start;
+                if (endInput) endInput.value = bounds.end;
+                paintRange(id);
+                Admin.paintAccountTrend();
+            };
+            paintRange(Admin._accountRangeId || 'month');
+            rangeBtn?.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!rangeList) return;
+                const open = rangeList.classList.toggle('hidden') === false;
+                rangeBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            });
+            rangeList?.addEventListener('click', (event) => {
+                const id = event.target?.closest?.('[data-account-range]')?.getAttribute('data-account-range');
+                if (!id) return;
+                event.preventDefault();
+                rangeList.classList.add('hidden');
+                rangeBtn?.setAttribute('aria-expanded', 'false');
+                applyRange(id);
+            });
+            document.getElementById('ut-accounts-search')?.addEventListener('click', () => {
+                Admin._accountRangeId = 'custom';
+                if (rangeLabel) rangeLabel.textContent = 'Custom';
+                rangeList?.classList.add('hidden');
+                rangeBtn?.setAttribute('aria-expanded', 'false');
+                Admin.paintAccountTrend();
+            });
+            const openFull = () => Admin.openAccountTrendChart();
+            document.getElementById('ut-accounts-expand')?.addEventListener('click', openFull);
+            document.getElementById('ut-accounts-chart')?.addEventListener('click', openFull);
+            document.getElementById('ut-accounts-landscape')?.addEventListener('click', () => Admin.openGraphLandscape('accounts'));
+            document.getElementById('ut-accounts-export')?.addEventListener('click', () => Admin.offerChartExport('accounts'));
+        };
+        Admin.bindAccountTrend();
+
+        Admin.openAccountTrendChart = () => {
+            const host = document.getElementById('admin-modules-container') || document.body;
+            let panel = document.getElementById('ut-accounts-chart-panel');
+            if (!panel) {
+                panel = document.createElement('div');
+                panel.id = 'ut-accounts-chart-panel';
+                panel.dataset.adminSubview = 'true';
+                panel.style.display = 'none';
+                panel.className = 'bg-gray-50 dark:bg-gray-900 min-h-[calc(100dvh-5.5rem)] h-[calc(100dvh-5.5rem)]';
+                panel.innerHTML = `
+                    <button id="ut-accounts-chart-header-btn" class="hidden" type="button"><span>New accounts</span></button>
+                    <div class="h-full min-h-0 flex flex-col overflow-hidden bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl">
+                        <div class="flex-grow p-2 sm:p-4 flex flex-col min-h-0">
+                            <div id="ut-accounts-chart-svg" class="w-full flex-1 min-h-0"></div>
+                            <h3 class="text-base font-black text-gray-900 dark:text-white text-center shrink-0 leading-tight">
+                                <span class="block">New accounts</span>
+                                <span id="ut-accounts-chart-range" class="block mt-1 text-sm font-semibold text-gray-600 dark:text-gray-300"></span>
+                            </h3>
+                        </div>
+                        <div class="nt-chart-toolbar" role="toolbar" aria-label="New accounts">
+                            <div class="nt-chart-toolbar-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+                                <button type="button" class="nt-chart-tool nt-chart-tool-primary is-on" data-account-bucket="DAU" aria-pressed="true"><span>Daily</span></button>
+                                <button type="button" class="nt-chart-tool" data-account-bucket="WAU" aria-pressed="false"><span>Weekly</span></button>
+                                <button type="button" class="nt-chart-tool" data-account-bucket="MAU" aria-pressed="false"><span>Monthly</span></button>
+                            </div>
+                            <div class="nt-chart-toolbar-pair">
+                                <button type="button" id="ut-accounts-chart-landscape" class="nt-chart-tool"><span>Landscape</span></button>
+                                <button type="button" id="ut-accounts-chart-export" class="nt-chart-tool"><span>Export</span></button>
+                            </div>
+                        </div>
+                    </div>`;
+                host.appendChild(panel);
+                panel.querySelector('.nt-chart-toolbar')?.addEventListener('click', (event) => {
+                    const bucket = event.target?.closest?.('[data-account-bucket]')?.getAttribute('data-account-bucket');
+                    if (!bucket) return;
+                    Admin._accountBucket = bucket;
+                    Admin.paintAccountTrend();
+                });
+                document.getElementById('ut-accounts-chart-landscape')?.addEventListener('click', () => Admin.openGraphLandscape('accounts'));
+                document.getElementById('ut-accounts-chart-export')?.addEventListener('click', () => Admin.offerChartExport('accounts'));
+            }
+            Admin.paintAccountTrend();
+            Admin.deepLinkToPanel('ut-accounts-chart-panel');
+        };
+
+        Admin.exportAccountTrendSheet = () => {
+            const chart = Admin._accountChart;
+            const labels = Array.isArray(chart?.labels) ? chart.labels : [];
+            const series = Array.isArray(chart?.series) ? chart.series : [];
+            const lines = ['Date,New accounts'].concat(labels.map((day, index) => `${day},${series[index] || 0}`));
+            const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = 'next-train-new-accounts.csv';
+            link.click();
+            URL.revokeObjectURL(link.href);
         };
 
         Admin.paintAccountDirectory = () => {
@@ -23512,6 +23907,7 @@ const Admin = {
                 if (Admin.regionFromAlertTarget(target) !== region) return false;
             }
             if (route && target !== route) return false;
+            if (!Admin.alertMatchesSearch(item, document.getElementById('alert-archive-search')?.value)) return false;
             return true;
         });
     },
@@ -23675,9 +24071,14 @@ const Admin = {
     renderScheduledAlertsList: (items) => {
         const listEl = document.getElementById('alert-schedule-list');
         if (!listEl) return;
-        const rows = Array.isArray(items) ? items : [];
-        if (!rows.length) {
+        const cached = Array.isArray(items) ? items : [];
+        const rows = cached.filter((job) => Admin.alertMatchesSearch(job, document.getElementById('alert-schedule-search')?.value));
+        if (!cached.length) {
             listEl.innerHTML = `<div class="text-center py-6 text-xs text-gray-400">No scheduled alerts. On New Alert, pick Later, Weekly, or Monthly.</div>`;
+            return;
+        }
+        if (!rows.length) {
+            listEl.innerHTML = `<div class="text-center py-6 text-xs text-gray-400">No scheduled alerts match that search.</div>`;
             return;
         }
         listEl.innerHTML = rows.map((job) => {
@@ -23689,15 +24090,7 @@ const Admin = {
                     ? 'to end of day'
                     : Admin.formatScheduleDurationLabel(job.notice?.expiresInMs || 2 * 3600 * 1000));
             const paused = job.enabled === false;
-            const plain = (() => {
-                try {
-                    const d = document.createElement('div');
-                    d.innerHTML = String(job.notice?.message || '')
-                        .replace(/<br\s*\/?>/gi, '\n')
-                        .replace(/<\/(p|div|h[1-4]|li)>/gi, '\n');
-                    return (d.textContent || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim().slice(0, 220) || '(empty)';
-                } catch { return '(empty)'; }
-            })();
+            const plain = Admin.alertListSnippet(job.notice || job).slice(0, 220) || '(empty)';
             const schedImg = (Array.isArray(job.notice?.imageUrls) && job.notice.imageUrls[0])
                 || job.notice?.imageUrl
                 || ((job.notice?.message || '').match(/<img\b[^>]*\bsrc=["']([^"']+)["']/i) || [])[1]
@@ -24322,6 +24715,7 @@ const Admin = {
                         <span class="text-[10px] font-bold text-gray-500 uppercase" id="alert-active-status">Idle</span>
                         <button type="button" id="alert-active-refresh-btn" class="bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 rounded px-2 py-1 text-[10px] font-bold focus:outline-none">Refresh</button>
                     </div>
+                    <input type="search" id="alert-active-search" class="w-full h-10 px-3 rounded-lg bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white outline-none" placeholder="Search title or message" autocomplete="off">
                     <div id="alert-active-list" class="admin-sheet-list"></div>
                 </div>
 
@@ -24335,6 +24729,7 @@ const Admin = {
                         <span class="text-[10px] font-bold text-gray-500 uppercase" id="alert-schedule-status">Idle</span>
                         <button type="button" id="alert-schedule-refresh-btn" class="bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 rounded px-2 py-1 text-[10px] font-bold focus:outline-none">Refresh</button>
                     </div>
+                    <input type="search" id="alert-schedule-search" class="w-full h-10 px-3 rounded-lg bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white outline-none" placeholder="Search title or message" autocomplete="off">
                     <div id="alert-schedule-list" class="admin-sheet-list"></div>
                 </div>
 
@@ -24343,7 +24738,8 @@ const Admin = {
                         <span class="text-[10px] font-bold text-gray-500 uppercase tracking-wider pl-1 shrink-0" id="alert-archive-status">Idle</span>
                         <button type="button" id="alert-archive-refresh-btn" class="bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 hover:bg-blue-200 rounded px-2 py-1 text-[10px] font-bold transition-colors shadow-sm focus:outline-none">Refresh</button>
                     </div>
-                    <p class="text-[10px] text-gray-500 dark:text-gray-400 leading-snug">Cleared &amp; expired service alerts, poll tallies, and Transit Incident Manager archives.</p>
+                    <p class="text-[10px] text-gray-500 dark:text-gray-400 leading-snug">Cleared &amp; expired service alerts, poll tallies, and Incident Manager archives.</p>
+                    <input type="search" id="alert-archive-search" class="w-full h-10 px-3 rounded-lg bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white outline-none" placeholder="Search title or message" autocomplete="off">
                     <div class="space-y-2">
                         <button type="button" id="alert-archive-filters-toggle" class="w-full flex items-center justify-between px-2.5 py-2 rounded-lg bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-[10px] font-black uppercase tracking-wider text-gray-500 focus:outline-none">
                             <span>Filters</span>
@@ -24670,6 +25066,13 @@ const Admin = {
         };
         ['alert-arch-filter-scope', 'alert-arch-filter-region', 'alert-arch-filter-route'].forEach((id) => {
             document.getElementById(id)?.addEventListener('change', refilterArchive);
+        });
+        document.getElementById('alert-archive-search')?.addEventListener('input', refilterArchive);
+        document.getElementById('alert-active-search')?.addEventListener('input', () => {
+            Admin.renderActiveAlertsList(Admin._cachedActiveAlerts || []);
+        });
+        document.getElementById('alert-schedule-search')?.addEventListener('input', () => {
+            Admin.renderScheduledAlertsList(Admin._cachedScheduledAlerts || []);
         });
         const archRouteSel = document.getElementById('alert-arch-filter-route');
         if (archRouteSel && typeof ROUTES !== 'undefined') {
@@ -25039,22 +25442,63 @@ const Admin = {
             if (typeof showToast === 'function') showToast('Schedule loaded for edit.', 'success');
         };
 
-        Admin.reviveArchivedAlert = (item) => {
+        Admin.askRevivePostedAt = (item) => new Promise((resolve) => {
+            const modalId = 'admin-revive-date';
+            let modal = document.getElementById(modalId);
+            if (!modal) {
+                modal = document.createElement('div');
+                modal.id = modalId;
+                modal.className = 'fixed inset-0 bg-black/80 z-[220] hidden flex items-center justify-center p-4 backdrop-blur-sm';
+                document.body.appendChild(modal);
+            }
+            const oldWhen = item?.postedAt || item?.timestamp;
+            const oldLabel = oldWhen && typeof Admin.formatDate === 'function' ? Admin.formatDate(oldWhen) : 'the original date';
+            modal.innerHTML = `
+                <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-sm p-5 border border-gray-200 dark:border-gray-700" role="dialog" aria-modal="true" aria-labelledby="admin-revive-date-title">
+                    <h3 id="admin-revive-date-title" class="text-base font-black text-gray-900 dark:text-white">Revive this alert?</h3>
+                    <p class="mt-2 text-sm text-gray-600 dark:text-gray-300 leading-snug">Keep the old posting date so it looks as if it never expired, or use a new date.</p>
+                    <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">Old date: ${typeof escapeHTML === 'function' ? escapeHTML(String(oldLabel)) : String(oldLabel).replace(/[<>&]/g, '')}</p>
+                    <div class="mt-4 grid grid-cols-1 gap-2">
+                        <button type="button" data-revive-date="old" class="min-h-[2.75rem] rounded-xl bg-emerald-600 text-white text-sm font-bold focus:outline-none">Old posting date</button>
+                        <button type="button" data-revive-date="new" class="min-h-[2.75rem] rounded-xl bg-blue-600 text-white text-sm font-bold focus:outline-none">New posting date</button>
+                        <button type="button" data-revive-date="cancel" class="min-h-[2.75rem] rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white text-sm font-bold focus:outline-none">Cancel</button>
+                    </div>
+                </div>`;
+            const finish = (value) => {
+                modal.classList.add('hidden');
+                modal.onclick = null;
+                resolve(value);
+            };
+            modal.classList.remove('hidden');
+            modal.onclick = (event) => {
+                if (event.target === modal) finish('');
+                const choice = event.target?.closest?.('[data-revive-date]')?.getAttribute('data-revive-date');
+                if (choice === 'old' || choice === 'new') finish(choice);
+                if (choice === 'cancel') finish('');
+            };
+        });
+
+        Admin.reviveArchivedAlert = async (item) => {
             if (!item) return;
             if (item.kind === 'disruption') {
-                if (typeof showToast === 'function') showToast('Use Transit Incident Manager to revive incidents.', 'info');
+                if (typeof showToast === 'function') showToast('Use Incident Manager to revive incidents.', 'info');
                 return;
             }
+            const choice = await Admin.askRevivePostedAt(item);
+            if (choice !== 'old' && choice !== 'new') return;
             const target = item.clearedFrom || item.target || 'all';
             const targets = item.targets?.length ? item.targets : [target];
             Admin._alertRepostDraft = true;
+            Admin._revivePostedAt = choice === 'old' ? (Number(item.postedAt || item.timestamp) || null) : null;
             if (alertTarget) {
                 Admin.setSelectedAlertTargets(targets, { fetch: false });
             }
             existingAlertId = null;
             fillAlertComposeFromItem(item, { mode: 'repost' });
             if (sendBtn) sendBtn.textContent = 'Repost Alert';
-            if (typeof showToast === 'function') showToast('Draft ready - review and tap Repost Alert.', 'success');
+            if (typeof showToast === 'function') {
+                showToast(choice === 'old' ? 'Draft ready. It will keep the old posting date.' : 'Draft ready. It will use a new posting date.', 'success');
+            }
         };
 
         /** GSM Review: open Compose with the live notice content (keeps id for update). */
@@ -25066,6 +25510,7 @@ const Admin = {
             try {
                 Admin._skipAlertFetchOnce = true;
                 Admin._alertRepostDraft = false;
+                Admin._revivePostedAt = null;
                 const selected = Array.isArray(targets) && targets.length ? targets : [target];
                 Admin._alertEditTargets = selected.slice();
                 if (typeof Admin.setSelectedAlertTargets === 'function') {
@@ -25538,10 +25983,12 @@ const Admin = {
             });
             if (isUpdate && Admin._reviewPostedAt) {
                 payload.postedAt = Admin._reviewPostedAt;
+            } else if (isRepost && Admin._revivePostedAt) {
+                payload.postedAt = Admin._revivePostedAt;
             } else if (!isUpdate) {
                 payload.postedAt = nowTs;
             }
-            if (isRepost) payload.repostedAt = nowTs;
+            if (isRepost && !Admin._revivePostedAt) payload.repostedAt = nowTs;
             payload.poll = assembleComposePoll({ closesAt: readPollClosesAt(expiresAtVal) });
 
             const publishAssembled = async () => {
@@ -25572,6 +26019,7 @@ const Admin = {
                     existingAlertId = null;
                     Admin._alertEditTargets = null;
                     Admin._alertRepostDraft = false;
+                    Admin._revivePostedAt = null;
                     Admin._pendingReviewItemId = null;
                     Admin._reviewPostedAt = null;
                     const returnToActive = !!Admin._alertEditFromActive && isUpdate;
@@ -25805,10 +26253,15 @@ const Admin = {
     renderActiveAlertsList: (items) => {
         const listEl = document.getElementById('alert-active-list');
         if (!listEl) return;
-        const rows = Admin.groupAlertCopies(Array.isArray(items) ? items : (Admin._cachedActiveAlerts || []));
-        Admin._cachedActiveAlerts = rows;
-        if (!rows.length) {
+        const cached = Admin.groupAlertCopies(Array.isArray(items) ? items : (Admin._cachedActiveAlerts || []));
+        Admin._cachedActiveAlerts = cached;
+        const rows = cached.filter((item) => Admin.alertMatchesSearch(item, document.getElementById('alert-active-search')?.value));
+        if (!cached.length) {
             listEl.innerHTML = `<div class="text-center py-8 text-xs text-gray-400">No active alerts.</div>`;
+            return;
+        }
+        if (!rows.length) {
+            listEl.innerHTML = `<div class="text-center py-8 text-xs text-gray-400">No active alerts match that search.</div>`;
             return;
         }
         listEl.innerHTML = rows.map((item, idx) => {
@@ -25821,13 +26274,7 @@ const Admin = {
             const sevLabel = sev === 'critical' ? 'Critical' : sev === 'warning' ? 'Warning' : 'Info';
             const when = item.postedAt || item.timestamp;
             const whenStr = when ? Admin.formatDate(when) : '-';
-            const plain = (() => {
-                try {
-                    const d = document.createElement('div');
-                    d.innerHTML = item.message || item.text || '';
-                    return (d.textContent || '').trim().slice(0, 140) || '(no message)';
-                } catch { return '(no message)'; }
-            })();
+            const plain = Admin.alertListSnippet(item);
             const poll = item.pollResults;
             const pollHint = poll && poll.total
                 ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300">Poll - ${poll.total} vote${poll.total === 1 ? '' : 's'}</span>`
@@ -25992,13 +26439,7 @@ const Admin = {
             const reason = item.archiveReason || (item.archivedAt ? 'cleared' : 'archived');
             const when = item.archivedAt || item.postedAt;
             const whenStr = when ? Admin.formatDate(when) : '-';
-            const plain = (() => {
-                try {
-                    const d = document.createElement('div');
-                    d.innerHTML = item.message || item.longExplanation || item.buttonText || '';
-                    return (d.textContent || '').trim().slice(0, 140) || '(no message)';
-                } catch { return '(no message)'; }
-            })();
+            const plain = Admin.alertListSnippet(item);
             const poll = item.pollResults;
             const pollHint = poll && poll.total
                 ? `<span class="text-[9px] font-bold text-purple-600 dark:text-purple-400">Poll - ${poll.total} vote${poll.total === 1 ? '' : 's'}</span>`
@@ -26324,7 +26765,7 @@ const Admin = {
                 if (rId && item.id && typeof Admin.reviveDisruption === 'function') {
                     Admin.reviveDisruption(rId, item.id);
                 } else if (typeof showToast === 'function') {
-                    showToast('Use Transit Incident Manager to revive incidents.', 'info');
+                    showToast('Use Incident Manager to revive incidents.', 'info');
                 }
             });
         }
@@ -26356,7 +26797,7 @@ const Admin = {
             <button id="disr-header-btn" class="w-full text-left text-xs font-bold text-gray-400 uppercase tracking-wider flex items-center justify-center focus:outline-none relative">
                 <span class="flex flex-col items-center">
                     ${Admin.tileIcon('construction', 'text-orange-600 dark:text-orange-400')}
-                    <span>Transit Incident Manager</span>
+                    <span>Incident Manager</span>
                 </span>
                 <svg id="disr-chevron" class="w-4 h-4 transform transition-transform -rotate-90 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
             </button>
@@ -27047,7 +27488,7 @@ const Admin = {
             <button id="grid-order-header-btn" class="w-full text-left text-xs font-bold text-gray-400 uppercase tracking-wider flex items-center justify-center focus:outline-none relative">
                 <span class="flex flex-col items-center">
                     ${Admin.tileIcon('columns', 'text-indigo-600 dark:text-indigo-400')}
-                    <span>Grid Column Order</span>
+                    <span>Grid Order</span>
                 </span>
                 <svg id="grid-order-chevron" class="w-4 h-4 transform transition-transform -rotate-90 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
             </button>
@@ -28833,7 +29274,7 @@ const Admin = {
             <button id="event-header-btn" class="w-full text-left text-xs font-bold text-gray-400 uppercase tracking-wider flex items-center justify-center focus:outline-none relative">
                 <span class="flex flex-col items-center">
                     ${Admin.tileIcon('star', 'text-amber-500 dark:text-amber-400')}
-                    <span>Special Event Route</span>
+                    <span>Special Events</span>
                 </span>
                 <svg id="event-chevron" class="w-4 h-4 transform transition-transform -rotate-90 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
             </button>
@@ -28914,7 +29355,7 @@ const Admin = {
             on.forEach((name) => (sheets ? sheetsBtn : eventBtn)?.classList.add(name));
             off.forEach((name) => (sheets ? eventBtn : sheetsBtn)?.classList.add(name));
             if (header.style.display === 'none' && typeof Admin.paintDrillTitle === 'function') {
-                Admin.paintDrillTitle(sheets ? 'Route sheets' : 'Special Event Route');
+                Admin.paintDrillTitle(sheets ? 'Route sheets' : 'Special Events');
             }
             if (sheets && typeof Admin.loadRouteSheets === 'function') Admin.loadRouteSheets();
         };
@@ -29115,7 +29556,8 @@ const Admin = {
                 const row = draft[id] || {};
                 const sundayOn = !!row.sunday?.active;
                 const specialOn = !!row.special?.active;
-                if (!sundayOn && !specialOn) return;
+                const period = row.period && row.period.active ? row.period : null;
+                if (!sundayOn && !specialOn && !period) return;
                 routes[id] = {
                     sunday: {
                         active: sundayOn,
@@ -29130,6 +29572,7 @@ const Admin = {
                         body: String(row.special?.body || row.sunday?.body || '').trim(),
                     },
                 };
+                if (period) routes[id].period = period;
             });
             const payload = {
                 updatedAt: Date.now(),
@@ -30671,7 +31114,7 @@ const Admin = {
             <button id="diag-header-btn" class="w-full text-left text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center justify-center focus:outline-none relative">
                 <span class="flex flex-col items-center">
                     ${Admin.tileIcon('activity', 'text-teal-500 dark:text-teal-400')}
-                    <span>System Health Diagnostics</span>
+                    <span>System Diagnostics</span>
                 </span>
                 <svg id="diag-chevron" class="w-4 h-4 transform transition-transform -rotate-90 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
             </button>
@@ -32639,6 +33082,27 @@ const Admin = {
                     </div>
                 </div>
                 <div class="rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
+                    <button type="button" id="route-period-header" class="w-full px-3 py-3 text-left text-sm font-semibold text-gray-900 dark:text-white flex items-center justify-between focus:outline-none">
+                        <span>Route period</span>
+                        <svg id="route-period-chevron" class="w-4 h-4 transform transition-transform -rotate-90" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+                    </button>
+                    <div id="route-period-body" class="hidden px-3 pb-3 space-y-3">
+                        <p class="text-[11px] text-gray-500 dark:text-gray-400 leading-snug">A route period wins over the region period. If that sheet has no times, the usual day sheet stays.</p>
+                        <select id="route-period-route" class="w-full h-11 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 text-sm text-gray-900 dark:text-white"></select>
+                        <input type="datetime-local" id="route-period-start" class="w-full h-11 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 text-sm text-gray-900 dark:text-white" aria-label="Route period start">
+                        <input type="datetime-local" id="route-period-end" class="w-full h-11 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 text-sm text-gray-900 dark:text-white" aria-label="Route period end">
+                        <select id="route-period-sheet" class="w-full h-11 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 text-sm text-gray-900 dark:text-white">
+                            <option value="scaled">Scaled</option>
+                            <option value="sat">Saturday</option>
+                            <option value="sun">Sunday</option>
+                            <option value="weekday">Weekday</option>
+                            <option value="pub">Public holiday</option>
+                        </select>
+                        <button type="button" id="route-period-save" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-xl text-sm focus:outline-none">Save route period</button>
+                        <button type="button" id="route-period-clear" class="w-full bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-100 font-semibold py-3 rounded-xl text-sm focus:outline-none">Clear route period</button>
+                    </div>
+                </div>
+                <div class="rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
                     <button type="button" id="festive-notice-header" class="w-full px-3 py-3 text-left text-sm font-semibold text-gray-900 dark:text-white flex items-center justify-between focus:outline-none">
                         <span>Festive notice</span>
                         <svg id="festive-notice-chevron" class="w-4 h-4 transform transition-transform -rotate-90" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
@@ -33735,6 +34199,11 @@ const Admin = {
                     <label class="block text-[11px] font-semibold text-gray-600 dark:text-gray-300">Scaled end
                         <input type="datetime-local" data-festive-scaled-end="${code}" value="${festiveLocalValue(row.scaledEnd)}" class="mt-1 w-full h-11 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 text-sm text-gray-900 dark:text-white">
                     </label>
+                    <label class="block text-[11px] font-semibold text-gray-600 dark:text-gray-300">Sheet during this period
+                        <select data-festive-sheet="${code}" class="mt-1 w-full h-11 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 text-sm text-gray-900 dark:text-white">
+                            ${[['scaled', 'Scaled'], ['sat', 'Saturday'], ['sun', 'Sunday'], ['weekday', 'Weekday'], ['pub', 'Public holiday']].filter(([value]) => code === 'WC' || value !== 'pub').map(([value, label]) => `<option value="${value}"${(row.sheet || 'scaled') === value ? ' selected' : ''}>${label}</option>`).join('')}
+                        </select>
+                    </label>
                 </div>`;
             }).join('');
         };
@@ -33750,6 +34219,7 @@ const Admin = {
                     if (code !== 'WC' && banner === 'sheet') banner = 'off';
                     festiveDraft[code] = {
                         banner,
+                        sheet: saved.sheet || '',
                         scaledStart: Number(saved.scaledStart) || '',
                         scaledEnd: Number(saved.scaledEnd) || '',
                     };
@@ -33772,7 +34242,8 @@ const Admin = {
                     const code = sel.getAttribute('data-festive-region');
                     const startRaw = festiveNoticeRegions.querySelector(`[data-festive-scaled-start="${code}"]`)?.value || '';
                     const endRaw = festiveNoticeRegions.querySelector(`[data-festive-scaled-end="${code}"]`)?.value || '';
-                    festiveDraft[code] = { banner: sel.value, scaledStart: startRaw, scaledEnd: endRaw, startRaw, endRaw };
+                    const sheet = festiveNoticeRegions.querySelector(`[data-festive-sheet="${code}"]`)?.value || 'scaled';
+                    festiveDraft[code] = { banner: sel.value, sheet, scaledStart: startRaw, scaledEnd: endRaw, startRaw, endRaw };
                 });
                 const secret = await Admin.getAuthKey();
                 if (!secret) {
@@ -33787,7 +34258,8 @@ const Admin = {
                     if (code !== 'WC' && banner === 'sheet') banner = 'off';
                     const startRaw = String(row.startRaw || '').trim();
                     const endRaw = String(row.endRaw || '').trim();
-                    const next = { banner };
+                    const sheet = ['scaled', 'sat', 'sun', 'weekday', 'pub'].includes(row.sheet) ? row.sheet : 'scaled';
+                    const next = { banner, sheet: code === 'WC' || sheet !== 'pub' ? sheet : 'scaled' };
                     if (startRaw || endRaw) {
                         const scaledStart = festiveLocalToMs(startRaw);
                         const scaledEnd = festiveLocalToMs(endRaw);
@@ -33825,6 +34297,78 @@ const Admin = {
                 }
             };
         }
+        const routePeriodHeader = document.getElementById('route-period-header');
+        const routePeriodBody = document.getElementById('route-period-body');
+        const routePeriodChevron = document.getElementById('route-period-chevron');
+        const routePeriodRoute = document.getElementById('route-period-route');
+        const fillRoutePeriodRoutes = () => {
+            if (!routePeriodRoute || typeof ROUTES === 'undefined') return;
+            routePeriodRoute.innerHTML = Object.values(ROUTES)
+                .filter((route) => route && route.isActive !== false && route.id)
+                .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))
+                .map((route) => `<option value="${route.id}">${String(route.name || route.id).replace(/</g, '')}</option>`)
+                .join('');
+        };
+        const loadRoutePeriod = async () => {
+            fillRoutePeriodRoutes();
+            const id = routePeriodRoute?.value;
+            if (!id) return;
+            try {
+                const endpoint = typeof DYNAMIC_BASE_URL !== 'undefined' ? DYNAMIC_BASE_URL : 'https://metrorail-next-train-default-rtdb.firebaseio.com/';
+                const res = await fetch(`${endpoint}config/route_sheets/routes/${encodeURIComponent(id)}/period.json`);
+                const period = res.ok ? await res.json() : null;
+                const startEl = document.getElementById('route-period-start');
+                const endEl = document.getElementById('route-period-end');
+                const sheetEl = document.getElementById('route-period-sheet');
+                if (startEl) startEl.value = festiveLocalValue(period?.start);
+                if (endEl) endEl.value = festiveLocalValue(period?.end);
+                if (sheetEl) sheetEl.value = period?.sheet || 'scaled';
+            } catch { /* the fields stay as they are */ }
+        };
+        if (routePeriodHeader && routePeriodBody) {
+            routePeriodHeader.onclick = () => {
+                const open = routePeriodBody.classList.toggle('hidden') === false;
+                routePeriodChevron?.classList.toggle('-rotate-90', !open);
+                if (open) loadRoutePeriod();
+            };
+        }
+        routePeriodRoute?.addEventListener('change', () => loadRoutePeriod());
+        const writeRoutePeriod = async (clear) => {
+            const id = routePeriodRoute?.value;
+            const secret = await Admin.getAuthKey();
+            if (!id || !secret) {
+                if (typeof showToast === 'function') showToast('Authentication required', 'error');
+                return;
+            }
+            const start = festiveLocalToMs(document.getElementById('route-period-start')?.value || '');
+            const end = festiveLocalToMs(document.getElementById('route-period-end')?.value || '');
+            const sheet = document.getElementById('route-period-sheet')?.value || 'scaled';
+            const region = ROUTES?.[id]?.region || '';
+            if (!clear && (!start || !end || end <= start)) {
+                if (typeof showToast === 'function') showToast('A route period needs a start and an end.', 'error');
+                return;
+            }
+            if (!clear && sheet === 'pub' && region !== 'WC') {
+                if (typeof showToast === 'function') showToast('Public holiday sheets are Western Cape only.', 'error');
+                return;
+            }
+            try {
+                const endpoint = typeof DYNAMIC_BASE_URL !== 'undefined' ? DYNAMIC_BASE_URL : 'https://metrorail-next-train-default-rtdb.firebaseio.com/';
+                const res = await window.guardianFetch(`${endpoint}config/route_sheets/routes/${encodeURIComponent(id)}/period.json?auth=${secret}`, {
+                    method: clear ? 'DELETE' : 'PUT',
+                    body: clear ? undefined : JSON.stringify({ active: true, start, end, sheet }),
+                }, 10000);
+                if (!res.ok) throw new Error('Save failed');
+                if (typeof showToast === 'function') showToast(clear ? 'Route period cleared' : 'Route period saved', 'success');
+                if (typeof window.fetchRouteSheets === 'function') {
+                    try { await window.fetchRouteSheets(true); } catch { /* ignore */ }
+                }
+            } catch {
+                if (typeof showToast === 'function') showToast('Failed to save route period', 'error');
+            }
+        };
+        document.getElementById('route-period-save')?.addEventListener('click', () => writeRoutePeriod(false));
+        document.getElementById('route-period-clear')?.addEventListener('click', () => writeRoutePeriod(true));
         const championsHeader = document.getElementById('champions-header');
         const championsBody = document.getElementById('champions-body');
         const championsChevron = document.getElementById('champions-chevron');
