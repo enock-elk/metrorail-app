@@ -5728,9 +5728,9 @@ const Admin = {
         if (telBody && !telBody.dataset.devibed) {
             telBody.dataset.devibed = "true";
             
-            const metricBoxes = telBody.querySelectorAll('.grid > div');
+            const metricBoxes = telBody.querySelectorAll('#telemetry-metrics-tray > div');
             metricBoxes.forEach(box => {
-                box.className = "bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 flex flex-col items-center justify-center shadow-sm transition-colors";
+                box.className = "telemetry-tile bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 flex flex-col items-center justify-center shadow-sm transition-colors";
                 const label = box.querySelector('span:first-child');
                 const value = box.querySelector('span:last-child');
                 
@@ -5748,7 +5748,7 @@ const Admin = {
 
             const errorBox = telBody.querySelector('.bg-red-50') || telBody.querySelector('#stat-errors')?.closest('div');
             if (errorBox) {
-                errorBox.className = "bg-gray-50 dark:bg-gray-800/80 p-3 rounded-lg border border-gray-200 dark:border-gray-700 flex items-center justify-between shadow-sm mt-3 transition-colors cursor-pointer hover:border-blue-400 dark:hover:border-blue-500 hover:shadow-md";
+                errorBox.className = "rounded-2xl bg-gray-100/90 dark:bg-gray-900/50 border border-gray-200/80 dark:border-gray-700/70 p-3 flex items-center justify-between transition-colors cursor-pointer hover:border-blue-400 dark:hover:border-blue-500";
                 errorBox.title = 'Sentry events today. Opens Sentry status and the separate 24h app diagnostic list.';
                 errorBox.onclick = () => Admin.openDiagnosticErrorsModal();
                 const label = errorBox.querySelector('span:first-child');
@@ -5767,7 +5767,7 @@ const Admin = {
         if (telBody && !document.getElementById('tel-export-btn')) {
             // GROWTH SPRINT PHASE 6 & 8: Fully Dynamic SVG Line Graph & Range Toggles
             const trendWrapper = document.createElement('div');
-            trendWrapper.className = "mt-4 border-t border-gray-200 dark:border-gray-700 pt-3";
+            trendWrapper.className = "mt-3 pt-1";
             trendWrapper.innerHTML = `
                 <div class="flex items-center justify-between mb-2 px-1">
                     <span id="trend-range-label" class="text-[10px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest">${Admin.telemetryRange} trend</span>
@@ -5780,30 +5780,43 @@ const Admin = {
                 </div>
                 <p id="tel-trend-legend" class="hidden px-1 mt-1 text-[10px] font-semibold text-gray-400"></p>
             `;
-            telBody.appendChild(trendWrapper);
+            (document.getElementById('telemetry-users-block') || telBody).appendChild(trendWrapper);
 
             if (!document.getElementById('ad-revenue-panel')) {
                 const adPanel = document.createElement('div');
                 adPanel.id = 'ad-revenue-panel';
-                adPanel.className = 'mt-4 border-t border-gray-200 dark:border-gray-700 pt-3 space-y-3';
+                adPanel.className = 'rounded-2xl bg-gray-100/90 dark:bg-gray-900/50 border border-gray-200/80 dark:border-gray-700/70 p-3 space-y-3';
                 const field = 'w-full h-10 px-2 rounded-lg bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[12px] font-semibold text-gray-800 dark:text-gray-100 focus:outline-none';
                 const pill = 'px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[10px] font-bold uppercase tracking-wide text-gray-600 dark:text-gray-300 focus:outline-none';
                 adPanel.innerHTML = `
                     <div class="flex items-center justify-between px-1 gap-2">
-                        <span class="text-[10px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest">Ad revenue</span>
-                        <span class="flex items-center gap-2 min-w-0">
-                            <span id="ad-revenue-sync" class="text-[10px] font-semibold text-gray-400 truncate"></span>
-                            <button type="button" id="ad-revenue-landscape" class="text-sm text-gray-400 hover:text-blue-500 focus:outline-none px-1 shrink-0" title="Landscape" aria-label="Open impressions landscape">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2" stroke-width="2"></rect></svg>
-                            </button>
-                            <button type="button" id="ad-revenue-export" class="text-sm text-gray-400 hover:text-blue-500 focus:outline-none px-1 shrink-0" title="Export" aria-label="Export ad revenue">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-                            </button>
-                            <button type="button" id="ad-revenue-expand" class="text-sm text-gray-400 hover:text-blue-500 focus:outline-none px-1 shrink-0" title="Full Screen" aria-label="Open impressions full screen">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>
-                            </button>
-                        </span>
+                        <span class="text-[10px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-widest">Ad Revenue</span>
+                        <span id="ad-revenue-sync" class="text-[10px] font-semibold text-gray-400 truncate"></span>
                     </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div id="ad-revenue-value-tile" role="button" tabindex="0" class="telemetry-tile bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 text-center cursor-pointer hover:border-blue-400" title="Tap to convert to rands">
+                            <span class="block text-[10px] text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider mb-1">Revenue</span>
+                            <span id="ad-revenue-value" class="text-2xl font-black text-gray-800 dark:text-gray-200">--</span>
+                        </div>
+                        <div class="telemetry-tile bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 text-center">
+                            <span class="block text-[10px] text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider mb-1">Impressions</span>
+                            <span id="ad-revenue-hits" class="text-2xl font-black text-gray-800 dark:text-gray-200">--</span>
+                        </div>
+                        <div id="ad-revenue-deal-tile" role="button" tabindex="0" class="telemetry-tile bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 text-center cursor-pointer hover:border-blue-400" title="Tap to convert the CPM to rands">
+                            <span class="block text-[10px] text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider mb-1">Deal</span>
+                            <span id="ad-revenue-deal" class="text-lg font-black text-gray-800 dark:text-gray-200">$4 CPM</span>
+                        </div>
+                        <div id="ad-revenue-period-tile" role="button" tabindex="0" class="telemetry-tile bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 text-center cursor-pointer hover:border-blue-400" title="Average rands each day. Tap for impressions, dollars, and rands.">
+                            <span class="block text-[10px] text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider mb-1">Per day</span>
+                            <span id="ad-revenue-period" class="text-lg font-black text-gray-800 dark:text-gray-200">--</span>
+                        </div>
+                    </div>
+                    <p id="ad-revenue-fx" class="text-[10px] font-semibold text-gray-400 px-1"></p>
+                    <div id="ad-revenue-chart" class="h-28 bg-white dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden flex items-center justify-center cursor-pointer hover:border-blue-300">
+                        <span class="text-xs text-gray-400">Loading graph...</span>
+                    </div>
+                    <div id="ad-revenue-devices" class="text-[11px] font-semibold text-gray-500"></div>
+                    <div id="ad-revenue-geos" class="text-[12px] text-gray-600 dark:text-gray-300 space-y-1"></div>
                     <div class="grid grid-cols-2 gap-2">
                         <input id="ad-revenue-start" type="date" class="${field}" aria-label="From">
                         <input id="ad-revenue-end" type="date" class="${field}" aria-label="To">
@@ -5814,37 +5827,15 @@ const Admin = {
                                 <span id="ad-revenue-range-label" class="truncate">This month</span>
                                 <svg class="w-4 h-4 text-gray-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
                             </button>
-                            <ul id="ad-revenue-range-list" class="absolute z-[200] left-0 right-0 mt-1 hidden max-h-60 overflow-y-auto rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xl text-left" role="listbox"></ul>
+                            <ul id="ad-revenue-range-list" class="absolute z-[200] left-0 right-0 bottom-full mb-1 hidden max-h-60 overflow-y-auto rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xl text-left" role="listbox"></ul>
                         </div>
                         <button type="button" id="ad-revenue-search" class="${pill} shrink-0 bg-blue-600 text-white border-blue-600">Search</button>
                     </div>
-                    <div class="grid grid-cols-2 gap-3">
-                        <div id="ad-revenue-value-tile" role="button" tabindex="0" class="bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 text-center cursor-pointer hover:border-blue-400" title="Tap to convert to rands">
-                            <span class="block text-[10px] text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider mb-1">Revenue</span>
-                            <span id="ad-revenue-value" class="text-2xl font-black text-gray-800 dark:text-gray-200">--</span>
-                        </div>
-                        <div class="bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 text-center">
-                            <span class="block text-[10px] text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider mb-1">Impressions</span>
-                            <span id="ad-revenue-hits" class="text-2xl font-black text-gray-800 dark:text-gray-200">--</span>
-                        </div>
-                        <div id="ad-revenue-deal-tile" role="button" tabindex="0" class="bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 text-center cursor-pointer hover:border-blue-400" title="Tap to convert the CPM to rands">
-                            <span class="block text-[10px] text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider mb-1">Deal</span>
-                            <span id="ad-revenue-deal" class="text-lg font-black text-gray-800 dark:text-gray-200">$4 CPM</span>
-                        </div>
-                        <div id="ad-revenue-period-tile" role="button" tabindex="0" class="bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg border border-gray-200 dark:border-gray-700 text-center cursor-pointer hover:border-blue-400" title="Average rands each day. Tap for impressions, dollars, and rands.">
-                            <span class="block text-[10px] text-gray-500 dark:text-gray-400 font-bold uppercase tracking-wider mb-1">Per day</span>
-                            <span id="ad-revenue-period" class="text-lg font-black text-gray-800 dark:text-gray-200">--</span>
-                        </div>
-                    </div>
-                    <p id="ad-revenue-fx" class="text-[10px] font-semibold text-gray-400 px-1"></p>
-                    <div id="ad-revenue-devices" class="text-[11px] font-semibold text-gray-500"></div>
-                    <div id="ad-revenue-chart" class="h-28 bg-white dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden flex items-center justify-center cursor-pointer hover:border-blue-300">
-                        <span class="text-xs text-gray-400">Loading graph...</span>
-                    </div>
-                    <div id="ad-revenue-geos" class="text-[12px] text-gray-600 dark:text-gray-300 space-y-1"></div>
                     <p id="ad-revenue-note" class="text-[10px] text-gray-400"></p>
                 `;
-                telBody.appendChild(adPanel);
+                const sentryBlock = document.getElementById('telemetry-sentry-block');
+                if (sentryBlock) sentryBlock.after(adPanel);
+                else telBody.appendChild(adPanel);
                 const today = Admin.johannesburgDayOffset(0);
                 const startInput = document.getElementById('ad-revenue-start');
                 const endInput = document.getElementById('ad-revenue-end');
@@ -5942,9 +5933,6 @@ const Admin = {
                         Admin.openAdPeriodStats();
                     }
                 });
-                document.getElementById('ad-revenue-expand')?.addEventListener('click', () => Admin.openAdImpressions());
-                document.getElementById('ad-revenue-landscape')?.addEventListener('click', () => Admin.openGraphLandscape('ads'));
-                document.getElementById('ad-revenue-export')?.addEventListener('click', () => Admin.offerChartExport('ads'));
                 document.getElementById('ad-revenue-chart')?.addEventListener('click', () => Admin.openAdImpressions());
             }
             
@@ -6227,13 +6215,13 @@ const Admin = {
             // Main Global Export Button (Raw Data Snapshot)
             const exportBtn = document.createElement('button');
             exportBtn.id = 'tel-export-btn';
-            exportBtn.className = "w-full mt-4 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 font-bold py-2.5 rounded-lg transition-colors text-[10px] flex items-center justify-center border border-slate-200 dark:border-slate-700 focus:outline-none shadow-sm uppercase tracking-wider";
+            exportBtn.className = "w-full mt-3 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 font-bold py-2.5 rounded-lg transition-colors text-[10px] flex items-center justify-center border border-slate-200 dark:border-slate-700 focus:outline-none shadow-sm uppercase tracking-wider";
             exportBtn.innerHTML = `
                 <svg class="w-4 h-4 mr-2 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
                 Full Snapshot
             `;
             exportBtn.onclick = Admin.exportTelemetry;
-            telBody.appendChild(exportBtn);
+            (document.getElementById('telemetry-users-block') || telBody).appendChild(exportBtn);
         }
 
         const usersRefresh = document.getElementById('telemetry-users-refresh');
@@ -16342,6 +16330,17 @@ const Admin = {
                             event.preventDefault();
                             event.stopPropagation();
                             return;
+                        }
+                        const profileHit = event.target.closest('.community-bubble-name, .community-avatar');
+                        if (profileHit) {
+                            const row = profileHit.closest('[data-community-message]');
+                            const uid = row?.getAttribute('data-uid') || '';
+                            if (uid) {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                window.ntOpenCommunityProfile?.(uid);
+                                return;
+                            }
                         }
                         if (event.target.closest('a, button, .fb-version-chip, img, .cm-link, input, textarea')) return;
                         const row = event.target.closest('[data-community-message]');
@@ -31428,9 +31427,9 @@ const Admin = {
             if (!clean.startsWith('/images/schedules/') || clean.includes('..')) return '';
             return `https://nexttrain.co.za${clean}`;
         };
-        const securityRow = (label, value) => {
+        const securityRow = (label, value, token) => {
             if (value == null || value === '') return '';
-            return `<div class="flex items-start justify-between gap-3 py-1.5 border-b border-slate-200/80 dark:border-slate-700"><span class="text-[11px] text-slate-500 dark:text-slate-400">${securityEsc(label)}</span><span class="text-[12px] font-semibold text-right text-slate-900 dark:text-white break-all">${value}</span></div>`;
+            return `<div class="nt-security-row"><span class="nt-security-label">${securityEsc(label)}</span><span class="nt-security-value${token ? ' is-token' : ''}">${value}</span></div>`;
         };
         const securityFileRows = (files, kind) => (Array.isArray(files) ? files : []).map((file) => {
             const path = String(file.path || '');
@@ -31447,18 +31446,16 @@ const Admin = {
             const watches = Array.isArray(actor?.watches) ? actor.watches : [];
             const place = [actor.city, actor.region, actor.country].filter(Boolean).join(', ');
             const rows = [
-                securityRow('Address', securityEsc(actor.ip || 'Not stored on this older watch')),
-                securityRow('Network id', securityEsc(actor.net || '')),
+                securityRow('Address', securityEsc(actor.ip || 'Not stored on this older watch'), true),
+                securityRow('Network id', securityEsc(actor.net || ''), true),
                 securityRow('Place', securityEsc(place || 'Unknown')),
                 securityRow('Network operator', securityEsc(actor.org || 'Unknown')),
                 securityRow('Network number', securityEsc(actor.asn || '')),
-                securityRow('Wi-Fi or mobile', 'The edge cannot see the radio. The operator name is the network that reached us.'),
                 securityRow('Cloudflare site', securityEsc(actor.colo || '')),
                 securityRow('Time zone', securityEsc(actor.timezone || '')),
-                securityRow('Browser', securityEsc(actor.ua || '')),
+                securityRow('Browser', securityEsc(actor.ua || ''), true),
                 securityRow('Language', securityEsc(actor.lang || '')),
-                securityRow('Page that asked', securityEsc(actor.referer || '')),
-                securityRow('Pinned route', 'Not on the request. The sheet or timetable file is the route record.'),
+                securityRow('Page that asked', securityEsc(actor.referer || ''), true),
                 securityRow('First seen', securityEsc(securityWhen(actor.first))),
                 securityRow('Last seen', securityEsc(securityWhen(actor.last))),
                 securityRow('Accounts', securityEsc((actor.emails || []).join(', '))),
@@ -31476,7 +31473,8 @@ const Admin = {
                 const saved = securityFileRows(watch.saved, 'sheet') + securityFileRows(watch.files, 'schedule');
                 return `<div class="mt-2">${bits.join('')}${saved}</div>`;
             }).join('');
-            return `<section class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 px-3 py-2 mb-3"><p class="text-[11px] font-black uppercase tracking-wide text-slate-500 mb-1">${securityEsc(actor.ip || actor.net || 'Network')}</p>${rows}<p class="mt-2 text-[11px] font-black uppercase tracking-wide text-amber-700 dark:text-amber-300">Watches</p>${watchHtml || '<p class="text-[12px]">No watch rows.</p>'}</section>`;
+            const actorIndex = Number(actor?._securityIndex || 0);
+            return `<section class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 px-3 py-2 mb-3" data-security-finding="${actorIndex}"><p class="text-[11px] font-black uppercase tracking-wide text-slate-500 mb-1">${securityEsc(actor.ip || actor.net || 'Network')}</p>${rows}<p class="mt-2 text-[11px] font-black uppercase tracking-wide text-amber-700 dark:text-amber-300">Watches</p>${watchHtml || '<p class="text-[12px]">No watch rows.</p>'}<button type="button" class="nt-security-summarise mt-3 w-full rounded-xl bg-slate-900 text-white text-xs font-bold py-2.5 dark:bg-white dark:text-slate-900" data-security-summarise="${actorIndex}">Summarise this finding</button><p class="nt-security-summary hidden mt-2 text-[13px] leading-relaxed text-slate-700 dark:text-slate-200" data-security-summary="${actorIndex}"></p><button type="button" class="nt-security-read hidden mt-2 w-full rounded-xl border border-slate-300 text-xs font-bold py-2 dark:border-slate-600" data-security-read="${actorIndex}">Read aloud</button></section>`;
         };
         const securityDetailHtml = (payload) => {
             const actors = Array.isArray(payload?.actors) ? payload.actors : [];
@@ -31488,11 +31486,66 @@ const Admin = {
                 securityRow('Live times', `${Number(payload?.schedules?.total || 0)} reads · ${Number(payload?.schedules?.blocked || 0)} blocked`),
             ].join('');
             const people = actors.length
-                ? actors.map(securityActorHtml).join('')
+                ? actors.map((actor, index) => securityActorHtml({ ...actor, _securityIndex: index })).join('')
                 : '<p class="text-[12px] text-slate-500">No network is on watch.</p>';
             return `${note}<section class="mb-3">${totals}</section>${people}${payload?.unseen ? `<p class="text-[11px] text-slate-500">${securityEsc(payload.unseen)}</p>` : ''}`;
         };
         Admin.securityDetailHtml = securityDetailHtml;
+        const securityFinding = (index) => {
+            const actor = (Admin._securityPayload?.actors || [])[Number(index)] || {};
+            const place = [actor.city, actor.region, actor.country].filter(Boolean).join(', ');
+            return {
+                address: actor.ip || '',
+                place,
+                network: actor.org || '',
+                browser: actor.ua || '',
+                first: securityWhen(actor.first),
+                last: securityWhen(actor.last),
+                accounts: (actor.emails || []).join(', '),
+                watches: (Array.isArray(actor.watches) ? actor.watches : []).map((watch) => ({
+                    title: watch.title || watch.kind || '',
+                    count: watch.count || 0,
+                    when: securityWhen(watch.last || watch.at || watch.first),
+                    detail: watch.detail || '',
+                    files: watch.files || 0,
+                })),
+            };
+        };
+        const bindSecurityFindings = (root) => {
+            if (!root) return;
+            root.querySelectorAll('[data-security-summarise]').forEach((button) => {
+                button.onclick = async () => {
+                    const index = button.getAttribute('data-security-summarise') || '0';
+                    const note = root.querySelector(`[data-security-summary="${index}"]`);
+                    const read = root.querySelector(`[data-security-read="${index}"]`);
+                    const finding = securityFinding(index);
+                    button.disabled = true;
+                    button.textContent = 'Reading…';
+                    if (note) {
+                        note.classList.remove('hidden');
+                        note.textContent = 'Reading this finding.';
+                    }
+                    let text = '';
+                    try {
+                        text = await Admin.askBriefWriter('security', { kind: 'security', finding });
+                    } catch {
+                        text = window.ntOperatorBrief?.localSecurityReading?.(finding) || 'The reading is not available. The rows above are the log.';
+                    }
+                    if (note) note.textContent = text || 'The reading came back empty.';
+                    if (read && note?.textContent) read.classList.remove('hidden');
+                    button.disabled = false;
+                    button.textContent = 'Summarise this finding';
+                };
+            });
+            root.querySelectorAll('[data-security-read]').forEach((button) => {
+                button.onclick = () => {
+                    const index = button.getAttribute('data-security-read') || '0';
+                    const note = root.querySelector(`[data-security-summary="${index}"]`);
+                    Admin.playAdminSpeech?.(note?.textContent || '');
+                };
+            });
+        };
+        Admin.bindSecurityFindings = bindSecurityFindings;
         Admin.openSecurityFull = (payload) => {
             const data = payload || Admin._securityPayload;
             let modal = document.getElementById('admin-security-full');
@@ -31515,6 +31568,7 @@ const Admin = {
             modal.querySelectorAll('[data-security-close]').forEach((el) => {
                 el.onclick = () => modal.classList.add('hidden');
             });
+            bindSecurityFindings(modal);
         };
         const showModal = (payload) => new Promise((resolve) => {
             const modalId = 'admin-security-watch';
@@ -31541,6 +31595,7 @@ const Admin = {
                 </div>
             `;
             modal.classList.remove('hidden');
+            bindSecurityFindings(modal);
             const done = (open) => {
                 modal.classList.add('hidden');
                 resolve(open);
