@@ -17555,6 +17555,8 @@ const Admin = {
                 appVersion: row.appVersion || '',
                 points: Number(row.points) || 0,
                 returnedAt: Number(row.returnedAt) || 0,
+                returnCount: Math.max(0, Math.floor(Number(row.returnCount) || 0)),
+                deleteCount: Math.max(0, Math.floor(Number(row.deleteCount) || 0)),
                 done,
             });
         };
@@ -17592,6 +17594,30 @@ const Admin = {
         const rows = [...byUid.values()].sort((a, b) => (b.deletedAt || b.requestedAt) - (a.deletedAt || a.requestedAt));
         const openRows = rows.filter((row) => !row.done);
         const deletedRows = rows.filter((row) => row.done);
+        let liveIds = null;
+        try {
+            const dirRes = await fetch(`${base}account_directory.json?shallow=true&auth=${encodeURIComponent(secret)}`);
+            if (dirRes.ok) {
+                const keys = await dirRes.json();
+                if (keys && typeof keys === 'object') liveIds = new Set(Object.keys(keys));
+            }
+        } catch { /* the deletion rows still count without the live list */ }
+        const everIds = new Set(liveIds ? [...liveIds] : []);
+        rows.forEach((row) => { if (row.uid) everIds.add(row.uid); });
+        const returnedRows = deletedRows.filter((row) => row.returnedAt || row.returnCount > 0 || (liveIds && liveIds.has(row.uid)));
+        const deleteEvents = deletedRows.reduce((sum, row) => sum + Math.max(1, row.deleteCount || 1), 0);
+        const stat = (label, value) => `
+            <div class="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2">
+                <p class="text-[10px] font-black uppercase tracking-wider text-gray-400">${label}</p>
+                <p class="text-lg font-black text-gray-900 dark:text-white">${value}</p>
+            </div>`;
+        const statsHtml = `
+            <div class="grid grid-cols-3 gap-2 mb-3">
+                ${stat('Accounts ever', liveIds ? String(everIds.size) : '—')}
+                ${stat('Deletes', String(deleteEvents))}
+                ${stat('Returned', String(returnedRows.length))}
+            </div>
+            <p class="text-[10px] text-gray-400 px-1 mb-3">Accounts ever counts live accounts plus accounts that were deleted. Returned means the same account was created, deleted, and created again.</p>`;
         const utBadge = document.getElementById('ut-unread-badge');
         if (utBadge) {
             utBadge.textContent = Admin.formatBadgeCount(openRows.length);
@@ -17619,6 +17645,7 @@ const Admin = {
             ? deletedRows.map((row) => card(row, `${emailBtn(row)}<button type="button" data-ad-open="${esc(row.uid)}" class="text-[10px] font-black uppercase tracking-wider text-white bg-slate-700 hover:bg-slate-800 px-3 py-1.5 rounded-lg">Open record</button>`)).join('')
             : '<p class="text-xs text-gray-400 text-center py-3">No deleted accounts yet.</p>';
         list.innerHTML = `
+            ${statsHtml}
             <p class="text-[10px] font-black uppercase tracking-wider text-gray-400 px-1 mb-1">Open requests</p>
             ${openHtml}
             <p class="text-[10px] font-black uppercase tracking-wider text-gray-400 px-1 mt-4 mb-1">Deleted accounts</p>
@@ -17840,7 +17867,7 @@ const Admin = {
         },
         'account-deletions': {
             title: 'Deletion requests',
-            body: 'A person who deletes their own account leaves the active list and stays here, on the same user ID. Open record shows the retained name, email, devices, and dates, and logs that view. Personal fields are removed after 36 months unless a hold is set. The community worker emails the person when the mail key is set, from accounts@nexttrain.co.za, and replies go to admin@nexttrain.co.za. Draft email opens the same letter if that send did not go out.',
+            body: 'A person who deletes their own account leaves the active list and stays here, on the same user ID. The totals count accounts ever, deletes, and accounts that came back. Open record shows the retained name, email, devices, and dates, and logs that view. Personal fields are removed after 36 months unless a hold is set. The community worker emails the person when the mail key is set, from accounts@nexttrain.co.za, and replies go to admin@nexttrain.co.za. Draft email opens the same letter if that send did not go out.',
         },
         'live-share': {
             title: 'Live sharing',
@@ -31271,6 +31298,48 @@ const Admin = {
         else modal.classList.remove('hidden');
     },
 
+    renderAdminChangelogEarlier: (modal) => {
+        const host = modal || document.getElementById('admin-changelog-modal');
+        if (!host) return;
+        const body = host.querySelector('#admin-changelog-notes');
+        const earlierBtn = host.querySelector('#admin-changelog-earlier');
+        const key = String(host.dataset.changelogKey || '').trim();
+        if (!body) return;
+        if (host.dataset.changelogEarlier === '1') {
+            host.dataset.changelogEarlier = '0';
+            if (earlierBtn) earlierBtn.textContent = 'Earlier versions';
+            const notes = (typeof window.lookupAdminChangelog === 'function')
+                ? window.lookupAdminChangelog(key)
+                : ((window.ADMIN_CHANGELOG && window.ADMIN_CHANGELOG[key]) || null);
+            if (!notes || !notes.length) body.textContent = 'No notes for this build.';
+            else body.innerHTML = `<ul class="list-disc pl-4 space-y-1">${notes.map((n) => `<li>${ntAdminSecureEscape(String(n))}</li>`).join('')}</ul>`;
+            body.scrollTop = 0;
+            return;
+        }
+        const versions = (typeof window.listAdminChangelogVersions === 'function')
+            ? window.listAdminChangelogVersions()
+            : Object.keys(window.ADMIN_CHANGELOG || {});
+        const start = Math.max(0, versions.indexOf(key));
+        const slice = versions.slice(start);
+        if (!slice.length) {
+            body.textContent = 'No earlier versions.';
+        } else {
+            body.innerHTML = slice.map((version) => {
+                const notes = (typeof window.lookupAdminChangelog === 'function')
+                    ? window.lookupAdminChangelog(version)
+                    : ((window.ADMIN_CHANGELOG && window.ADMIN_CHANGELOG[version]) || null);
+                const lines = Array.isArray(notes) && notes.length
+                    ? `<ul class="list-disc pl-4 space-y-1">${notes.map((n) => `<li>${ntAdminSecureEscape(String(n))}</li>`).join('')}</ul>`
+                    : '<p class="text-[12px] text-gray-500 dark:text-gray-400">No notes for this build.</p>';
+                const current = version === key ? ' data-changelog-current="1"' : '';
+                return `<section class="pb-3 mb-3 border-b border-gray-200 dark:border-gray-700 last:border-0"${current}><p class="font-mono text-[11px] font-black tracking-widest text-gray-500 dark:text-gray-400 mb-1">${ntAdminSecureEscape(version)}</p>${lines}</section>`;
+            }).join('');
+        }
+        host.dataset.changelogEarlier = '1';
+        if (earlierBtn) earlierBtn.textContent = 'This version only';
+        body.scrollTop = 0;
+    },
+
     openAdminChangelogLookup: (version, context = null) => {
         const now = Date.now();
         if (window.__ntAdminChangelogOpenAt && (now - window.__ntAdminChangelogOpenAt) < 450) return;
@@ -31294,13 +31363,17 @@ const Admin = {
                     <div id="admin-changelog-preview" class="hidden text-[12px] leading-snug mb-2 shrink-0"></div>
                     <p id="admin-changelog-meta" class="hidden text-[11px] text-gray-500 dark:text-gray-400 leading-snug mb-1 shrink-0"></p>
                     <p id="admin-changelog-diag" class="hidden text-[11px] leading-snug text-gray-500 dark:text-gray-400 break-words mb-2 shrink-0"></p>
-                    <div id="admin-changelog-notes" class="text-sm text-gray-700 dark:text-gray-300 space-y-1.5 mb-4 min-h-0 flex-1 overflow-y-auto custom-scrollbar overscroll-contain"></div>
+                    <div id="admin-changelog-notes" class="text-sm text-gray-700 dark:text-gray-300 space-y-1.5 mb-3 min-h-0 flex-1 overflow-y-auto custom-scrollbar overscroll-contain"></div>
+                    <button type="button" id="admin-changelog-earlier" class="w-full mb-2 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 font-bold py-2.5 rounded-xl border border-gray-200 dark:border-gray-600 shrink-0">Earlier versions</button>
                     <button type="button" id="admin-changelog-close" class="w-full bg-slate-700 hover:bg-slate-800 text-white font-bold py-2.5 rounded-xl shrink-0">Close</button>
                 </div>`;
             document.body.appendChild(modal);
             modal.querySelector('#admin-changelog-close')?.addEventListener('click', () => {
                 if (typeof window.closeSmoothModal === 'function') window.closeSmoothModal('admin-changelog-modal', true);
                 else modal.classList.add('hidden');
+            });
+            modal.querySelector('#admin-changelog-earlier')?.addEventListener('click', () => {
+                Admin.renderAdminChangelogEarlier(modal);
             });
             modal.addEventListener('click', (e) => {
                 if (e.target !== modal) return;
@@ -31313,6 +31386,17 @@ const Admin = {
             };
             modal.addEventListener('touchmove', stopBgScroll, { passive: false });
             modal.addEventListener('wheel', stopBgScroll, { passive: false });
+        }
+        if (!modal.querySelector('#admin-changelog-earlier')) {
+            const closeBtn = modal.querySelector('#admin-changelog-close');
+            const earlierBtn = document.createElement('button');
+            earlierBtn.type = 'button';
+            earlierBtn.id = 'admin-changelog-earlier';
+            earlierBtn.className = 'w-full mb-2 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 font-bold py-2.5 rounded-xl border border-gray-200 dark:border-gray-600 shrink-0';
+            earlierBtn.textContent = 'Earlier versions';
+            earlierBtn.addEventListener('click', () => Admin.renderAdminChangelogEarlier(modal));
+            if (closeBtn) closeBtn.insertAdjacentElement('beforebegin', earlierBtn);
+            else modal.querySelector('.bg-white, .dark\\:bg-gray-800')?.appendChild(earlierBtn);
         }
         modal.style.zIndex = '260';
         modal.style.overscrollBehavior = 'none';
@@ -31380,12 +31464,20 @@ const Admin = {
                 diagEl.classList.add('hidden');
             }
         }
+        modal.dataset.changelogKey = key || '';
+        modal.dataset.changelogEarlier = '0';
+        const earlierBtn = modal.querySelector('#admin-changelog-earlier');
+        if (earlierBtn) {
+            earlierBtn.textContent = 'Earlier versions';
+            earlierBtn.classList.remove('hidden');
+        }
         if (body) {
             if (!notes || !notes.length) {
                 body.textContent = 'No notes for this build.';
             } else {
                 body.innerHTML = `<ul class="list-disc pl-4 space-y-1">${notes.map((n) => `<li>${ntAdminSecureEscape(String(n))}</li>`).join('')}</ul>`;
             }
+            body.scrollTop = 0;
         }
         if (typeof window.openSmoothModal === 'function') {
             // Defer so the same tap cannot hit the new overlay and close it.
