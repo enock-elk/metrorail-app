@@ -1868,8 +1868,17 @@
                 if (route.region !== currentRegion || route.id === 'special_event') return;
 
                 // Track Hubs and Terminals to size markers properly later
-                if (route.destA) ends.add(route.destA.replace(/ STATION/gi, '').trim().toUpperCase());
-                if (route.destB) ends.add(route.destB.replace(/ STATION/gi, '').trim().toUpperCase());
+                const routeEnds = new Set();
+                if (route.destA) {
+                    const endA = route.destA.replace(/ STATION/gi, '').trim().toUpperCase();
+                    ends.add(endA);
+                    routeEnds.add(endA);
+                }
+                if (route.destB) {
+                    const endB = route.destB.replace(/ STATION/gi, '').trim().toUpperCase();
+                    ends.add(endB);
+                    routeEnds.add(endB);
+                }
                 if (route.transferStation) hubs.add(route.transferStation.replace(/ STATION/gi, '').trim().toUpperCase());
                 if (route.relayStation) hubs.add(route.relayStation.replace(/ STATION/gi, '').trim().toUpperCase());
 
@@ -1919,10 +1928,13 @@
                         const trainKeys = Object.keys(row).filter(k => k !== stationKey && k !== coordKey && k !== 'KM_MARK' && k !== 'row_index');
                         trainKeys.forEach(k => sheetTrainKeys.add(k));
                         const servedTrains = trainKeys.filter(k => row[k] && String(row[k]).trim() !== "" && String(row[k]).trim() !== "-").length;
-                        const hasData = servedTrains > 0;
 
                         const sName = sNameOrig.replace(/ STATION/gi, '').toUpperCase();
                         if (sName === 'VARIANT') continue;
+                        // A blank terminus row still belongs on this route. Live
+                        // Pretoria-Irene sheets lost the Irene times, and the
+                        // line filter then hid Irene while Kempton still showed it.
+                        const hasData = servedTrains > 0 || routeEnds.has(sName);
 
                         let lat = null, lon = null;
                         // Station pins stay on the config dictionary. A sheet
@@ -2084,18 +2096,47 @@
                     const routeTitle = String(r.name || '').replace(/<[^>]+>/g, '');
                     const popupHtml = `<div class="nt-map-card"><p class="nt-map-card-kicker">Route</p><p class="nt-map-card-title">${routeTitle}</p><p class="nt-map-card-meta">${isLive ? 'Active service' : 'Launching soon'}</p></div>`;
                     if (r._polyline) map.removeLayer(r._polyline);
+                    if (r._hitPolyline) map.removeLayer(r._hitPolyline);
                     r._polyline = L.polyline(lineCoords, lineStyle);
-                    if (!selectedRouteId || r.routeId === selectedRouteId) r._polyline.addTo(map);
+                    r._hitPolyline = L.polyline(lineCoords, {
+                        color: r.color,
+                        weight: 18,
+                        opacity: 0,
+                        lineCap: 'round',
+                        lineJoin: 'round',
+                        interactive: true
+                    });
+                    if (!selectedRouteId || r.routeId === selectedRouteId) {
+                        r._hitPolyline.addTo(map);
+                        r._polyline.addTo(map);
+                    }
                     r._polyline.bindPopup(popupHtml, { maxWidth: 260, className: 'nt-map-popup' });
+                    r._hitPolyline.bindPopup(popupHtml, { maxWidth: 260, className: 'nt-map-popup' });
                     if (r._spurPolyline) {
                         map.removeLayer(r._spurPolyline);
                         r._spurPolyline = null;
                     }
+                    if (r._hitSpurPolyline) {
+                        map.removeLayer(r._hitSpurPolyline);
+                        r._hitSpurPolyline = null;
+                    }
                     const spurCoords = resolveNoluKapteinsklipSpurLatLngs(r, trackBundle);
                     if (spurCoords && spurCoords.length > 1) {
                         r._spurPolyline = L.polyline(spurCoords, lineStyle);
-                        if (!selectedRouteId || r.routeId === selectedRouteId) r._spurPolyline.addTo(map);
+                        r._hitSpurPolyline = L.polyline(spurCoords, {
+                            color: r.color,
+                            weight: 18,
+                            opacity: 0,
+                            lineCap: 'round',
+                            lineJoin: 'round',
+                            interactive: true
+                        });
+                        if (!selectedRouteId || r.routeId === selectedRouteId) {
+                            r._hitSpurPolyline.addTo(map);
+                            r._spurPolyline.addTo(map);
+                        }
                         r._spurPolyline.bindPopup(popupHtml, { maxWidth: 260, className: 'nt-map-popup' });
+                        r._hitSpurPolyline.bindPopup(popupHtml, { maxWidth: 260, className: 'nt-map-popup' });
                     }
                 });
                 const bounds = L.latLngBounds([]);
@@ -2306,6 +2347,9 @@
 
             function raiseStationMarkers() {
                 stationLayerItems.forEach((s) => {
+                    if (s.hit && map.hasLayer(s.hit) && typeof s.hit.bringToFront === 'function') {
+                        s.hit.bringToFront();
+                    }
                     if (s.marker && map.hasLayer(s.marker) && typeof s.marker.bringToFront === 'function') {
                         s.marker.bringToFront();
                     }
@@ -2341,7 +2385,7 @@
 
                 drawnRoutes.forEach((r) => {
                     const show = !selectedRouteId || r.routeId === selectedRouteId;
-                    [r._polyline, r._spurPolyline].forEach((layer) => {
+                    [r._hitPolyline, r._polyline, r._hitSpurPolyline, r._spurPolyline].forEach((layer) => {
                         if (!layer) return;
                         if (show) {
                             if (!map.hasLayer(layer)) layer.addTo(map);
@@ -2352,11 +2396,14 @@
                 });
                 stationLayerItems.forEach((s) => {
                     const show = !selectedRouteId || (s.routes && s.routes.has(selectedRouteId));
-                    if (show) {
-                        if (!map.hasLayer(s.marker)) s.marker.addTo(map);
-                    } else if (map.hasLayer(s.marker)) {
-                        map.removeLayer(s.marker);
-                    }
+                    [s.hit, s.marker].forEach((layer) => {
+                        if (!layer) return;
+                        if (show) {
+                            if (!map.hasLayer(layer)) layer.addTo(map);
+                        } else if (map.hasLayer(layer)) {
+                            map.removeLayer(layer);
+                        }
+                    });
                 });
                 raiseStationMarkers();
                 paintDisruptionOverlays(liveTrackBundle || emptyTracks, globalDisruptions);
@@ -2484,8 +2531,16 @@
                       offset: [0, -5],
                       className: labelClass
                   });
+                const hit = L.circleMarker([data.lat, data.lon], {
+                    radius: isMajor ? 14 : 12,
+                    opacity: 0,
+                    fillOpacity: 0,
+                    pane: 'nt-stations',
+                    interactive: true
+                }).addTo(map);
+                hit.on('click', () => marker.openPopup());
                 marker._ntMajor = isMajor;
-                stationLayerItems.push({ name, routes: data.routes, marker, labelClass, isMajor });
+                stationLayerItems.push({ name, routes: data.routes, marker, hit, labelClass, isMajor });
             });
             // A station page can open a stop that has coordinates but no published times.
             // Those stops are kept off the live marker list, so the preview would otherwise
@@ -2704,11 +2759,13 @@
                     let any = false;
                     drawnRoutes.forEach((r) => {
                         const show = allow.has(r.routeId);
-                        [r._polyline, r._spurPolyline].forEach((layer) => {
+                        [r._hitPolyline, r._polyline, r._hitSpurPolyline, r._spurPolyline].forEach((layer) => {
                             if (!layer) return;
                             if (show) {
                                 if (!map.hasLayer(layer)) layer.addTo(map);
-                                try { fitBounds.extend(layer.getBounds()); any = true; } catch (_) {}
+                                if (layer.getBounds && layer !== r._hitPolyline && layer !== r._hitSpurPolyline) {
+                                    try { fitBounds.extend(layer.getBounds()); any = true; } catch (_) {}
+                                }
                             } else if (map.hasLayer(layer)) {
                                 map.removeLayer(layer);
                             }
@@ -2716,12 +2773,14 @@
                     });
                     stationLayerItems.forEach((s) => {
                         const show = s.routes && [...s.routes].some((id) => allow.has(id));
-                        if (!s.marker) return;
-                        if (show) {
-                            if (!map.hasLayer(s.marker)) s.marker.addTo(map);
-                        } else if (map.hasLayer(s.marker)) {
-                            map.removeLayer(s.marker);
-                        }
+                        [s.hit, s.marker].forEach((layer) => {
+                            if (!layer) return;
+                            if (show) {
+                                if (!map.hasLayer(layer)) layer.addTo(map);
+                            } else if (map.hasLayer(layer)) {
+                                map.removeLayer(layer);
+                            }
+                        });
                     });
                     raiseStationMarkers();
                     if (any) {
@@ -2901,6 +2960,8 @@
                 r.coords = trackEdit.stops.map((s) => [s.lat, s.lon]);
                 r.trackCoords = trackEdit.coords;
                 if (r._polyline) r._polyline.setLatLngs(trackEdit.coords);
+                if (r._hitPolyline) r._hitPolyline.setLatLngs(trackEdit.coords);
+                if (r._hitPolyline) r._hitPolyline.setLatLngs(trackEdit.coords);
                 if (!opts || opts.rebuild !== false) rebuildTrackVertices();
                 paintEditorCover();
             }
@@ -2935,6 +2996,7 @@
                         trackEdit.coords[idx] = [ll.lat, ll.lng];
                         const r = drawnRoutes.find((x) => x.routeId === trackEdit.routeId);
                         if (r?._polyline) r._polyline.setLatLngs(trackEdit.coords);
+                        if (r?._hitPolyline) r._hitPolyline.setLatLngs(trackEdit.coords);
                     });
                     marker.on('dragend', () => {
                         applyEditPreview({ rebuild: false });
@@ -3418,6 +3480,7 @@
                 trackEdit.coords = out;
                 const line = drawnRoutes.find((x) => x.routeId === trackEdit.routeId);
                 if (line?._polyline) line._polyline.setLatLngs(trackEdit.coords);
+                if (line?._hitPolyline) line._hitPolyline.setLatLngs(trackEdit.coords);
                 if (movedPins) {
                     stationLayerItems.forEach((item) => {
                         const ll = item.marker.getLatLng();
